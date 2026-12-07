@@ -85,18 +85,23 @@ export function sanitizeNoteHtml(source: string): string {
       if (tag === 'IMG') {
         const src = el.getAttribute('src') ?? '';
         const embedded = /^data:image\/(?:png|jpeg|webp|gif);base64,[a-z0-9+/=]+$/i.test(src) && src.length <= MAX_IMAGE_CHARS;
-        let paperImage = '';
+        let trustedRemoteImage = '';
         try {
           const url = new URL(src, typeof location === 'undefined' ? 'https://ilimchi.invalid' : location.href);
-          if (url.protocol === 'https:' && url.hostname === 'arxiv.org') paperImage = url.href;
+          const trustedArxiv = url.hostname === 'arxiv.org';
+          const trustedProjectFigure = url.hostname === 'byeongjun-park.github.io' &&
+            url.pathname.startsWith('/FlashRender/files/');
+          if (url.protocol === 'https:' && (trustedArxiv || trustedProjectFigure)) {
+            trustedRemoteImage = url.href;
+          }
         } catch {
           /* invalid image URL */
         }
-        if (!embedded && !paperImage) {
+        if (!embedded && !trustedRemoteImage) {
           el.remove();
           continue;
         }
-        if (paperImage) el.setAttribute('src', paperImage);
+        if (trustedRemoteImage) el.setAttribute('src', trustedRemoteImage);
       }
       if ((tag === 'SPAN' || tag === 'DIV') && el.hasAttribute('data-latex')) {
         const latex = (el.getAttribute('data-latex') ?? '').slice(0, 2000);
@@ -231,7 +236,7 @@ function inlineMarkdown(input: string): string {
   text = text.replace(codePattern, (_m, code: string) => hold('<code>' + escapeHtml(code) + '</code>'));
   text = text.replace(/\\\((.+?)\\\)/g, (_m, latex: string) => hold(latexMathHtml(latex)));
   text = text.replace(/(^|[^$])\$(?!\$)(.+?)\$(?!\$)/g, (_m, before: string, latex: string) => before + hold(latexMathHtml(latex)));
-  text = text.replace(/!\[([^\]]*)\]\(((?:data:image\/[^)]+|https:\/\/arxiv\.org\/[^)\s]+))\)/g, (_m, alt: string, src: string) => hold('<img alt="' + escapeHtml(alt) + '" src="' + escapeHtml(src) + '">'));
+  text = text.replace(/!\[([^\]]*)\]\(((?:data:image\/[^)]+|https:\/\/(?:arxiv\.org\/|byeongjun-park\.github\.io\/FlashRender\/files\/)[^)\s]+))\)/g, (_m, alt: string, src: string) => hold('<img alt="' + escapeHtml(alt) + '" src="' + escapeHtml(src) + '">'));
   text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+|mailto:[^)\s]+)\)/g, (_m, label: string, href: string) => hold('<a href="' + escapeHtml(href) + '">' + escapeHtml(label) + '</a>'));
   text = escapeHtml(text);
   text = text.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/__(.+?)__/g, '<strong>$1</strong>');
