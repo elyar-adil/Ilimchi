@@ -49,7 +49,11 @@ export function sanitizeNoteHtml(source: string): string {
         continue;
       }
       if (!SAFE_TAGS.has(tag)) {
-        el.replaceWith(...Array.from(el.childNodes));
+        const children = Array.from(el.childNodes);
+        el.replaceWith(...children);
+        for (const child of children) {
+          if (child.nodeType === Node.ELEMENT_NODE) clean(child as ParentNode);
+        }
         continue;
       }
       for (const attr of Array.from(el.attributes)) {
