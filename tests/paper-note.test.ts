@@ -78,7 +78,7 @@ describe('paper note formatting', () => {
   });
 
   it('re-renders legacy formulas through KaTeX MathML when notes are loaded', () => {
-    const html = sanitizeNoteHtml('<div class="note-math-block" data-latex="\\\\frac{1}{2}\\\\sum_{i=1}^{N} x_i^2">old output</div>');
+    const html = sanitizeNoteHtml('<div class="note-math-block" data-latex="\\frac{1}{2}\\sum_{i=1}^{N} x_i^2">old output</div>');
     expect(html).toContain('<mfrac>');
     expect(html).toContain('<munderover>');
     expect(html).toContain('<msup>');
