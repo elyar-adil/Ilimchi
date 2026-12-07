@@ -57,7 +57,7 @@ export function setProgress(doc: PaperDoc, p: Omit<Progress, 'updatedAt'>, now =
 }
 
 /** Update the standalone rich-text notebook and its merge timestamp. */
-export function setPaperNote(doc: PaperDoc, html: string, now = Date.now()): PaperDoc {
+export function setPaperNote(doc: PaperDoc, html: string, now = Math.max(Date.now(), (doc.paperNoteUpdatedAt ?? 0) + 1)): PaperDoc {
   if (doc.paperNote === html) return doc;
   return { ...doc, paperNote: html, paperNoteUpdatedAt: now, updatedAt: Math.max(doc.updatedAt, now) };
 }
