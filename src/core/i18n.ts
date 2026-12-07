@@ -420,6 +420,7 @@ const EN: Record<string, string> = {
   "代码块": "Code block",
   "分割线": "Horizontal rule",
   "输入链接地址": "Enter a link URL",
+  "链接地址无效": "The link URL is not valid",
   "插入链接": "Insert link",
   "插入图片": "Insert image",
   "插入公式": "Insert equation",
