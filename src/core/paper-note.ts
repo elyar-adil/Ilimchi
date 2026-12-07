@@ -1,3 +1,4 @@
+import katex from 'katex';
 /**
  * Rich paper notes are stored as sanitized HTML. The editor exposes Markdown
  * source mode and import/export; LaTeX is rendered with native MathML.
@@ -5,7 +6,7 @@
 const SAFE_TAGS = new Set([
   'P', 'BR', 'H1', 'H2', 'H3', 'H4', 'BLOCKQUOTE', 'UL', 'OL', 'LI',
   'STRONG', 'B', 'EM', 'I', 'U', 'S', 'STRIKE', 'CODE', 'PRE', 'A',
-  'IMG', 'HR', 'SPAN', 'DIV', 'SUP', 'SUB', 'TABLE', 'THEAD', 'TBODY',
+  'IMG', 'HR', 'SPAN', 'DIV', 'SUP', 'SUB', 'TABLE', 'THEAD', 'TBODY', 'FIGURE', 'FIGCAPTION', 'SEMANTICS', 'ANNOTATION', 'MROOT', 'MTABLE', 'MTR', 'MTD', 'MERROR', 'NONE', 'MPRESCRIPTS', 'MALIGNGROUP', 'MALIGNMARK', 'MENCLOSE', 'MACTION',
   'TR', 'TH', 'TD', 'MATH', 'MROW', 'MI', 'MN', 'MO', 'MFRAC', 'MSQRT',
   'MSUP', 'MSUB', 'MSUBSUP', 'MTEXT', 'MUNDER', 'MOVER', 'MUNDEROVER',
   'MSTYLE', 'MSPACE', 'MFENCED', 'MPADDED',
@@ -15,7 +16,7 @@ const MATH_ATTRS = new Set([
   'xmlns', 'display', 'mathvariant', 'stretchy', 'fence', 'separator', 'accent',
   'accentunder', 'width', 'height', 'depth', 'linethickness', 'notation',
   'columnalign', 'rowalign', 'rowspan', 'columnspan', 'lspace', 'rspace',
-  'voffset', 'displaystyle',
+  'voffset', 'displaystyle', 'encoding', 'mathcolor', 'mathsize', 'scriptlevel', 'maxsize', 'minsize', 'symmetric', 'largeop', 'movablelimits', 'bevelled', 'form', 'dir',
 ]);
 const MAX_IMAGE_CHARS = 2_400_000;
 const TICK = String.fromCharCode(96);
@@ -58,7 +59,7 @@ export function sanitizeNoteHtml(source: string): string {
       }
       for (const attr of Array.from(el.attributes)) {
         const name = attr.name.toLowerCase();
-        const isMath = tag === 'MATH' || tag.startsWith('M');
+        const isMath = tag === 'MATH' || tag.startsWith('M') || tag === 'SEMANTICS' || tag === 'ANNOTATION';
         const allowed = name === 'alt' || name === 'title' ||
           (name === 'href' && tag === 'A') ||
           (name === 'src' && tag === 'IMG') ||
@@ -89,9 +90,9 @@ export function sanitizeNoteHtml(source: string): string {
         try {
           const url = new URL(src, typeof location === 'undefined' ? 'https://ilimchi.invalid' : location.href);
           const trustedArxiv = url.hostname === 'arxiv.org';
-          const trustedProjectFigure = url.hostname === 'byeongjun-park.github.io' &&
-            url.pathname.startsWith('/FlashRender/files/');
-          if (url.protocol === 'https:' && (trustedArxiv || trustedProjectFigure)) {
+          const trustedFlashRenderFigure = url.hostname === 'paper-assets.alphaxiv.org' &&
+            url.pathname.startsWith('/figures-normalized/figures/2609.03563v1/');
+          if (url.protocol === 'https:' && (trustedArxiv || trustedFlashRenderFigure)) {
             trustedRemoteImage = url.href;
           }
         } catch {
@@ -108,6 +109,9 @@ export function sanitizeNoteHtml(source: string): string {
         el.setAttribute('data-latex', latex);
         el.setAttribute('contenteditable', 'false');
         el.className = tag === 'DIV' ? 'note-math-block' : 'note-math';
+        // Re-render stored formulas on every load so older notes benefit from
+        // the upgraded TeX parser instead of keeping stale hand-built MathML.
+        el.innerHTML = '<span class="katex">' + latexToMathML(latex, tag === 'DIV') + '</span>';
       }
       clean(el);
     }
@@ -116,112 +120,34 @@ export function sanitizeNoteHtml(source: string): string {
   return template.innerHTML.trim();
 }
 
-const GREEK: Record<string, string> = {
-  alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ϵ', varepsilon: 'ε',
-  zeta: 'ζ', eta: 'η', theta: 'θ', vartheta: 'ϑ', iota: 'ι', kappa: 'κ',
-  lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', varpi: 'ϖ', rho: 'ρ',
-  sigma: 'σ', tau: 'τ', upsilon: 'υ', phi: 'ϕ', varphi: 'φ', chi: 'χ',
-  psi: 'ψ', omega: 'ω', Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ',
-  Xi: 'Ξ', Pi: 'Π', Sigma: 'Σ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω',
-};
-const OPERATORS: Record<string, string> = {
-  times: '×', cdot: '·', div: '÷', pm: '±', mp: '∓', le: '≤', leq: '≤',
-  ge: '≥', geq: '≥', neq: '≠', ne: '≠', approx: '≈', equiv: '≡',
-  in: '∈', notin: '∉', subset: '⊂', subseteq: '⊆', superset: '⊃',
-  infinity: '∞', partial: '∂', nabla: '∇', forall: '∀', exists: '∃',
-  rightarrow: '→', leftarrow: '←', Rightarrow: '⇒', Leftarrow: '⇐',
-  mapsto: '↦', sum: '∑', prod: '∏', int: '∫', oint: '∮',
-  ldots: '…', cdots: '⋯', ell: 'ℓ', infty: '∞', angle: '∠',
-  land: '∧', lor: '∨', neg: '¬', perp: '⊥', parallel: '∥',
-};
-
-function readMathText(tokens: string[], state: { i: number }): string {
-  const token = tokens[state.i++];
-  if (token !== '{') return token ?? '';
-  const out: string[] = [];
-  let depth = 1;
-  while (state.i < tokens.length && depth > 0) {
-    const next = tokens[state.i++];
-    if (next === '{') depth++;
-    else if (next === '}') depth--;
-    else if (depth > 0) out.push(next);
-  }
-  return out.join('');
-}
-
-function mathAtom(tokens: string[], state: { i: number }): string {
-  const token = tokens[state.i++];
-  if (token === undefined) return '<mi></mi>';
-  if (token === '{') {
-    const inner = mathSequence(tokens, state, true);
-    if (tokens[state.i] === '}') state.i++;
-    return '<mrow>' + inner + '</mrow>';
-  }
-  if (token.startsWith('\\')) {
-    const command = token.slice(1);
-    if (command === 'frac' || command === 'dfrac' || command === 'tfrac') {
-      return '<mfrac>' + mathAtom(tokens, state) + mathAtom(tokens, state) + '</mfrac>';
-    }
-    if (command === 'sqrt') return '<msqrt>' + mathAtom(tokens, state) + '</msqrt>';
-    if (command === 'text' || command === 'operatorname') return '<mtext>' + escapeHtml(readMathText(tokens, state)) + '</mtext>';
-    if (command === 'left' || command === 'right' || command === 'displaystyle' || command === 'textstyle' || command === 'limits' || command === 'nolimits') return '';
-    if (GREEK[command]) return '<mi>' + GREEK[command] + '</mi>';
-    if (OPERATORS[command]) return '<mo>' + OPERATORS[command] + '</mo>';
-    if (command === 'overline' || command === 'bar') return '<mover>' + mathAtom(tokens, state) + '<mo>¯</mo></mover>';
-    if (command === 'underline') return '<munder>' + mathAtom(tokens, state) + '<mo>_</mo></munder>';
-    if (command === 'mathbf' || command === 'boldsymbol' || command === 'mathrm' || command === 'mathit' || command === 'mathcal') {
-      const inner = mathAtom(tokens, state);
-      const variant = command === 'mathbf' || command === 'boldsymbol' ? 'bold' : command === 'mathcal' ? 'script' : command === 'mathrm' ? 'normal' : 'italic';
-      return inner.replace(/<(mi|mn)(>)/g, '<$1 mathvariant="' + variant + '"$2');
-    }
-    if (command === ',') return '<mspace width="0.2em"/>';
-    if (command === ';') return '<mspace width="0.35em"/>';
-    if (command === '!') return '<mspace width="-0.15em"/>';
-    return '<mi>' + escapeHtml(command) + '</mi>';
-  }
-  if (/^\d+(?:\.\d+)?$/.test(token)) return '<mn>' + token + '</mn>';
-  if (/^[a-zA-Z]+$/.test(token)) return '<mi>' + token + '</mi>';
-  if (/^\s+$/.test(token)) return '<mspace width="0.25em"/>';
-  return '<mo>' + escapeHtml(token) + '</mo>';
-}
-
-function mathSequence(tokens: string[], state: { i: number }, grouped = false): string {
-  const nodes: string[] = [];
-  while (state.i < tokens.length) {
-    if (tokens[state.i] === '}' && grouped) break;
-    if (tokens[state.i] === '}' && !grouped) { state.i++; continue; }
-    if (/^\s+$/.test(tokens[state.i])) { state.i++; continue; }
-    let base = mathAtom(tokens, state);
-    let sub = '';
-    let sup = '';
-    while (tokens[state.i] === '_' || tokens[state.i] === '^') {
-      const marker = tokens[state.i++];
-      const part = mathAtom(tokens, state);
-      if (marker === '_') sub = part;
-      else sup = part;
-    }
-    if (sub && sup) base = '<msubsup>' + base + sub + sup + '</msubsup>';
-    else if (sub) base = '<msub>' + base + sub + '</msub>';
-    else if (sup) base = '<msup>' + base + sup + '</msup>';
-    nodes.push(base);
-  }
-  return nodes.join('');
-}
-
-/** Convert common research notation to browser-native MathML. */
+/** Render TeX with KaTeX's full parser, using browser-native MathML output. */
 export function latexToMathML(latex: string, display = false): string {
-  const tokens = latex.match(/\\[a-zA-Z]+|\\.|[{}_^]|[0-9]+(?:\.[0-9]+)?|[a-zA-Z]+|\s+|./gs) ?? [];
-  const state = { i: 0 };
-  return '<math xmlns="http://www.w3.org/1998/Math/MathML"' + (display ? ' display="block"' : '') + '><mrow>' +
-    mathSequence(tokens, state) + '</mrow></math>';
+  const source = (latex ?? '').slice(0, 2000);
+  try {
+    const rendered = katex.renderToString(source, {
+      output: 'mathml',
+      displayMode: display,
+      throwOnError: false,
+      strict: 'ignore',
+      trust: false,
+    });
+    const math = rendered.match(/<math[\\s\\S]*?<\\/math>/);
+    if (math) return math[0];
+  } catch {
+    // Keep an invalid expression readable rather than breaking the note.
+  }
+  return '<math xmlns="http://www.w3.org/1998/Math/MathML"' +
+    (display ? ' display="block"' : '') +
+    '><mtext>' + escapeHtml(source) + '</mtext></math>';
 }
 
 export function latexMathHtml(latex: string, block = false): string {
   const tag = block ? 'div' : 'span';
   const cls = block ? 'note-math-block' : 'note-math';
   const clipped = latex.slice(0, 2000);
-  return '<' + tag + ' class="' + cls + '" data-latex="' + escapeHtml(clipped) + '" contenteditable="false">' +
-    latexToMathML(clipped, block) + '</' + tag + '>';
+  return '<' + tag + ' class="' + cls + '" data-latex="' + escapeHtml(clipped) +
+    '" contenteditable="false"><span class="katex">' +
+    latexToMathML(clipped, block) + '</span></' + tag + '>';
 }
 
 function inlineMarkdown(input: string): string {
@@ -236,7 +162,7 @@ function inlineMarkdown(input: string): string {
   text = text.replace(codePattern, (_m, code: string) => hold('<code>' + escapeHtml(code) + '</code>'));
   text = text.replace(/\\\((.+?)\\\)/g, (_m, latex: string) => hold(latexMathHtml(latex)));
   text = text.replace(/(^|[^$])\$(?!\$)(.+?)\$(?!\$)/g, (_m, before: string, latex: string) => before + hold(latexMathHtml(latex)));
-  text = text.replace(/!\[([^\]]*)\]\(((?:data:image\/[^)]+|https:\/\/(?:arxiv\.org\/|byeongjun-park\.github\.io\/FlashRender\/files\/)[^)\s]+))\)/g, (_m, alt: string, src: string) => hold('<img alt="' + escapeHtml(alt) + '" src="' + escapeHtml(src) + '">'));
+  text = text.replace(/!\[([^\]]*)\]\(((?:data:image\/[^)]+|https:\/\/(?:arxiv\.org\/|paper-assets\.alphaxiv\.org\/figures-normalized\/figures\/2609\.03563v1\/)[^)\s]+))\)/g, (_m, alt: string, src: string) => hold('<img alt="' + escapeHtml(alt) + '" src="' + escapeHtml(src) + '">'));
   text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+|mailto:[^)\s]+)\)/g, (_m, label: string, href: string) => hold('<a href="' + escapeHtml(href) + '">' + escapeHtml(label) + '</a>'));
   text = escapeHtml(text);
   text = text.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/__(.+?)__/g, '<strong>$1</strong>');
