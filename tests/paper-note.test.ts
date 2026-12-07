@@ -17,7 +17,7 @@ describe('paper note formatting', () => {
   });
 
   it('renders common LaTeX constructs to native MathML', () => {
-    const math = latexToMathML("\\\\frac{1}{N}\\\\sum_{i=1}^{N} x_i^2", true);
+    const math = latexToMathML("\\frac{1}{N}\\sum_{i=1}^{N} x_i^2", true);
     expect(math).toContain('<math');
     expect(math).toContain('<mfrac>');
     expect(math).toContain('<msubsup>');
