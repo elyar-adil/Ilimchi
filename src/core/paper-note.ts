@@ -259,7 +259,7 @@ export function markdownToNoteHtml(markdown: string): string {
     if (/^\s*>\s?/.test(line)) {
       const quote: string[] = [];
       while (i < lines.length && /^\s*>\s?/.test(lines[i])) quote.push(lines[i++].replace(/^\s*>\s?/, ''));
-      out.push('<blockquote><p>' + inlineMarkdown(quote.join('<br>')) + '</p></blockquote>');
+      out.push('<blockquote><p>' + quote.map(inlineMarkdown).join('<br>') + '</p></blockquote>');
       continue;
     }
     const listMatch = line.match(/^\s*([-+*]|\d+[.)])\s+(.+)$/);
