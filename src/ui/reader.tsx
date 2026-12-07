@@ -35,10 +35,78 @@ import { rangesInBlock, transByBlock } from '../core/reflowmap';
 import { aiAlign, alignCacheKey, heuristicAlign, loadAligned, saveAligned, type AlignReq, type Span } from '../core/hlalign';
 import { Icon } from './icons';
 import { PaperNotes } from './paper-notes';
+import { sanitizeNoteHtml } from '../core/paper-note';
 import { askConfirm } from './confirm';
 import 'pdfjs-dist/web/pdf_viewer.css';
 
 const GAP = 16;
+
+interface PaperContextItem {
+  kind: 'text' | 'image';
+  x: number;
+  y: number;
+  content: string;
+  source: string;
+  alt?: string;
+}
+
+/** Capture a rendered PDF crop as a small, self-contained note image. */
+function canvasNoteImage(
+  source: HTMLCanvasElement,
+  crop?: { x: number; y: number; w: number; h: number },
+): string | null {
+  const sx = Math.max(0, Math.floor(crop?.x ?? 0));
+  const sy = Math.max(0, Math.floor(crop?.y ?? 0));
+  const sw = Math.min(source.width - sx, Math.ceil(crop?.w ?? source.width));
+  const sh = Math.min(source.height - sy, Math.ceil(crop?.h ?? source.height));
+  if (sw < 8 || sh < 8) return null;
+
+  try {
+    // Skip white margins / blank fallback crops so right-clicking empty paper does not add a blank image.
+    const probe = document.createElement('canvas');
+    probe.width = Math.min(96, sw);
+    probe.height = Math.min(96, sh);
+    const probeCtx = probe.getContext('2d', { willReadFrequently: true });
+    if (!probeCtx) return null;
+    probeCtx.drawImage(source, sx, sy, sw, sh, 0, 0, probe.width, probe.height);
+    const pixels = probeCtx.getImageData(0, 0, probe.width, probe.height).data;
+    let ink = 0;
+    for (let i = 0; i < pixels.length; i += 16) {
+      if (pixels[i] < 235 || pixels[i + 1] < 235 || pixels[i + 2] < 235) ink++;
+    }
+    if (ink < (pixels.length / 16) * 0.004) return null;
+
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const scale = Math.min(1, 1600 / Math.max(sw, sh)) * Math.pow(0.78, attempt);
+      const output = document.createElement('canvas');
+      output.width = Math.max(1, Math.round(sw * scale));
+      output.height = Math.max(1, Math.round(sh * scale));
+      const ctx = output.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(source, sx, sy, sw, sh, 0, 0, output.width, output.height);
+      const data = output.toDataURL('image/webp', Math.max(0.62, 0.82 - attempt * 0.06));
+      if (data.length <= 2_350_000) return data;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function escapeNoteText(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function trustedPaperImage(url: string): boolean {
+  try {
+    const parsed = new URL(url, window.location.href);
+    return parsed.protocol === 'https:' && parsed.hostname === 'arxiv.org';
+  } catch {
+    return false;
+  }
+}
+
+
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 4;
 const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
@@ -150,6 +218,7 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
   const [width, setWidth] = useState(800);
   const [showSide, setShowSide] = useState(false);
   const [showPaperNotes, setShowPaperNotes] = useState(false);
+  const [paperContext, setPaperContext] = useState<PaperContextItem | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   /** 当前点选、可调整端点的高亮 */
   const [hlSel, setHlSel] = useState<string | null>(null);
@@ -1319,6 +1388,134 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
   const loaded = load.kind === 'ready' ? load.loaded : null;
   const pageCount = loaded?.pdf.numPages ?? doc.progress.pages;
 
+
+  const setPaperContextAt = (event: MouseEvent, item: Omit<PaperContextItem, 'x' | 'y'>) => {
+    event.preventDefault();
+    setPending(null);
+    setPaperContext({
+      ...item,
+      x: Math.max(8, Math.min(event.clientX, window.innerWidth - 250)),
+      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 80)),
+    });
+  };
+
+  /** Right-click a paragraph, an HTML figure, or a rasterized PDF crop to collect it in the paper notebook. */
+  const onPaperContextMenu = async (event: MouseEvent) => {
+    if (event.button !== 2 || showPaperNotes) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target || target.closest('.paper-note-window, .side, button, a, input, textarea, [contenteditable="true"]')) return;
+
+    // arXiv HTML offers real paragraph and image elements, so preserve the original image URL.
+    const htmlRoot = target.closest('.rf-html');
+    if (htmlRoot) {
+      const img = (target.closest('img') as HTMLImageElement | null) ??
+        (target.closest('figure')?.querySelector('img') as HTMLImageElement | null);
+      if (img?.src && trustedPaperImage(img.src)) {
+        setPaperContextAt(event, {
+          kind: 'image',
+          content: img.src,
+          alt: img.alt || tr('论文插图'),
+          source: tr('来源：arXiv HTML'),
+        });
+        return;
+      }
+      const block = target.closest('p, li, h1, h2, h3, h4, blockquote, .ltx_para') as HTMLElement | null;
+      const text = block?.innerText?.replace(/\s+/g, ' ').trim() ?? '';
+      if (text.length > 2) {
+        setPaperContextAt(event, { kind: 'text', content: text, source: tr('来源：arXiv HTML') });
+        return;
+      }
+    }
+
+    // PDF reflow keeps each figure crop in its own canvas.
+    const rfCrop = target.closest('.rf-crop');
+    if (rfCrop) {
+      const canvas = rfCrop.querySelector('canvas');
+      const image = canvas ? canvasNoteImage(canvas) : null;
+      if (image) {
+        setPaperContextAt(event, { kind: 'image', content: image, alt: tr('论文插图'), source: tr('来源：PDF 第 {page} 页', { page: currentPage }) });
+        return;
+      }
+    }
+
+    // PDF reflow paragraphs are grouped into one visual block; reconstruct from the original PDF blocks.
+    const rfBlock = target.closest('.rf-block') as HTMLElement | null;
+    const rfPage = rfBlock?.closest('.rf-page[data-page]') as HTMLElement | null;
+    if (rfBlock && rfPage && loaded) {
+      event.preventDefault();
+      const page = Number(rfPage.dataset.page);
+      const layout = await pageLayout(loaded.pdf, page);
+      const indexes = [...rfBlock.querySelectorAll<HTMLElement>('[data-b]')]
+        .map((el) => Number(el.dataset.b))
+        .filter((index, i, all) => Number.isInteger(index) && index >= 0 && index < layout.blocks.length && all.indexOf(index) === i)
+        .sort((a, b) => a - b);
+      const text = indexes.map((index) => layout.blocks[index].text).join(' ').replace(/\s+/g, ' ').trim();
+      if (text.length > 2) {
+        setPaperContextAt(event, { kind: 'text', content: text, source: tr('来源：PDF 第 {page} 页', { page }) });
+        return;
+      }
+    }
+
+    // Original PDF: text layer hit-testing selects its paragraph-level layout block.
+    const pdfPage = target.closest('.pdf-page[data-page]') as HTMLElement | null;
+    if (pdfPage && loaded) {
+      event.preventDefault();
+      const page = Number(pdfPage.dataset.page);
+      const layout = await pageLayout(loaded.pdf, page);
+      const pageBox = pdfPage.getBoundingClientRect();
+      const nx = (event.clientX - pageBox.left) / (pageBox.width || 1);
+      const ny = (event.clientY - pageBox.top) / (pageBox.height || 1);
+      const textLayer = target.closest('.textLayer') as HTMLElement | null;
+      const offset = textLayer ? rawOffsetAtPoint(textLayer, event.clientX, event.clientY) : null;
+
+      if (offset !== null) {
+        const block = layout.blocks.find((candidate) =>
+          (candidate.role === 'text' || candidate.role === 'heading') &&
+          offset >= Math.min(...candidate.map.filter((value) => value >= 0)) &&
+          offset <= Math.max(...candidate.map.filter((value) => value >= 0)) + 1,
+        );
+        const text = block?.text.replace(/\s+/g, ' ').trim() ?? '';
+        if (text.length > 2) {
+          setPaperContextAt(event, { kind: 'text', content: text, source: tr('来源：PDF 第 {page} 页', { page }) });
+          return;
+        }
+      }
+
+      // On the PDF canvas, figure regions are rendered as screenshots rather than DOM images.
+      const crop = layout.flow.find((item) =>
+        item.kind === 'crop' && nx >= item.x && nx <= item.x + item.w && ny >= item.y && ny <= item.y + item.h,
+      );
+      const canvas = pdfPage.querySelector('canvas');
+      if (crop && crop.kind === 'crop' && canvas) {
+        const image = canvasNoteImage(canvas, {
+          x: crop.x * canvas.width,
+          y: crop.y * canvas.height,
+          w: crop.w * canvas.width,
+          h: crop.h * canvas.height,
+        });
+        if (image) {
+          setPaperContextAt(event, { kind: 'image', content: image, alt: tr('论文插图'), source: tr('来源：PDF 第 {page} 页', { page }) });
+          return;
+        }
+      }
+    }
+  };
+
+  const addPaperContextToNotes = async () => {
+    if (!paperContext) return;
+    const source = '<p><em>' + escapeNoteText(paperContext.source) + '</em></p>';
+    const addition = paperContext.kind === 'text'
+      ? '<blockquote><p>' + escapeNoteText(paperContext.content) + '</p></blockquote>' + source
+      : '<p><img src="' + escapeNoteText(paperContext.content) + '" alt="' + escapeNoteText(paperContext.alt ?? tr('论文插图')) + '"></p>' + source;
+    await store.mutate(paperId, (d) => {
+      const existing = d.paperNote ?? '';
+      const separator = existing.trim() ? '<p><br></p>' : '';
+      return setPaperNote(d, sanitizeNoteHtml(existing + separator + addition));
+    });
+    setPaperContext(null);
+    setShowPaperNotes(true);
+  };
+
   return (
     <div class="reader" data-tool={tool} data-focus={focus ? 'true' : undefined}>
       {focus && (
@@ -1396,7 +1593,7 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
         </div>
       )}
 
-      <div class="body">
+      <div class="body" onContextMenu={onPaperContextMenu} onClick={() => paperContext && setPaperContext(null)}>
         <div class="stage">
         {reflow && loaded && arxivHtml && !preferPdfReflow && !(showTrans && hasTrans) && (
           <HtmlReflow
@@ -1588,6 +1785,20 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
           </aside>
         )}
       </div>
+      {paperContext && (
+        <div
+          class="paper-context-menu"
+          role="menu"
+          style={{ left: paperContext.x, top: paperContext.y }}
+          onContextMenu={(e) => e.preventDefault()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button role="menuitem" onClick={() => void addPaperContextToNotes()}>
+            <Icon name="notebook" size={15} />
+            {paperContext.kind === 'image' ? tr('添加图片到论文笔记') : tr('添加段落到论文笔记')}
+          </button>
+        </div>
+      )}
       {pending && tool === 'select' && (
         <div
           class="selection-bar"

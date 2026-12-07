@@ -401,6 +401,12 @@ const EN: Record<string, string> = {
   "无法直接读取 arXiv HTML 版，可在设置中配置 PDF 代理后使用": "The arXiv HTML version cannot be read directly; set up the PDF proxy in Settings to use it",
   "跟随界面语言": "Same as interface language",
 
+  "论文插图": "Paper figure",
+  "来源：arXiv HTML": "Source: arXiv HTML",
+  "来源：PDF 第 {page} 页": "Source: PDF page {page}",
+  "添加段落到论文笔记": "Add paragraph to paper notes",
+  "添加图片到论文笔记": "Add image to paper notes",
+
   "PAPER NOTES": "PAPER NOTES",
   "论文笔记": "Paper notes",
   "打开论文笔记": "Open paper notes",
