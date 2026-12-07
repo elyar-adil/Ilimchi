@@ -84,10 +84,19 @@ export function sanitizeNoteHtml(source: string): string {
       }
       if (tag === 'IMG') {
         const src = el.getAttribute('src') ?? '';
-        if (!/^data:image\/(?:png|jpeg|webp|gif);base64,[a-z0-9+/=]+$/i.test(src) || src.length > MAX_IMAGE_CHARS) {
+        const embedded = /^data:image\/(?:png|jpeg|webp|gif);base64,[a-z0-9+/=]+$/i.test(src) && src.length <= MAX_IMAGE_CHARS;
+        let paperImage = '';
+        try {
+          const url = new URL(src, typeof location === 'undefined' ? 'https://ilimchi.invalid' : location.href);
+          if (url.protocol === 'https:' && url.hostname === 'arxiv.org') paperImage = url.href;
+        } catch {
+          /* invalid image URL */
+        }
+        if (!embedded && !paperImage) {
           el.remove();
           continue;
         }
+        if (paperImage) el.setAttribute('src', paperImage);
       }
       if ((tag === 'SPAN' || tag === 'DIV') && el.hasAttribute('data-latex')) {
         const latex = (el.getAttribute('data-latex') ?? '').slice(0, 2000);
