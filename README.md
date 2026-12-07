@@ -64,7 +64,7 @@
 ```bash
 npm install
 npm run dev          # 开发服务器，http://localhost:5173
-npm test             # 单元测试（71 项：ID 解析、锚点、合并、同步、GitHub 客户端、保险库）
+npm test             # 单元测试（78 项：ID 解析、锚点、合并、同步、GitHub 客户端、保险库）
 npm run typecheck
 npm run build        # 生成 dist/
 npm run preview      # 本地预览生产构建
