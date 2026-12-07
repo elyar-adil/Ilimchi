@@ -32,6 +32,8 @@ export function newPaper(ref: PaperRef, now = Date.now()): PaperDoc {
     readingSessions: {},
     annotations: [],
     shapes: [],
+    paperNote: '',
+    paperNoteUpdatedAt: 0,
     createdAt: now,
     updatedAt: now,
     deletedAt: null,
@@ -52,6 +54,12 @@ export function setField<K extends FieldName>(doc: PaperDoc, key: K, value: Fiel
 
 export function setProgress(doc: PaperDoc, p: Omit<Progress, 'updatedAt'>, now = Date.now()): PaperDoc {
   return { ...doc, progress: { ...p, updatedAt: now }, updatedAt: Math.max(doc.updatedAt, now) };
+}
+
+/** Update the standalone rich-text notebook and its merge timestamp. */
+export function setPaperNote(doc: PaperDoc, html: string, now = Date.now()): PaperDoc {
+  if (doc.paperNote === html) return doc;
+  return { ...doc, paperNote: html, paperNoteUpdatedAt: now, updatedAt: Math.max(doc.updatedAt, now) };
 }
 
 export function addAnnotation(doc: PaperDoc, ann: Annotation): PaperDoc {
@@ -119,6 +127,8 @@ export function serialize(doc: PaperDoc): string {
     fieldTimes: Object.fromEntries(FIELD_NAMES.map((f) => [f, doc.fieldTimes[f]])),
     annotations: [...doc.annotations].sort(compareAnnotations).map(orderAnnotation),
     shapes: [...(doc.shapes ?? [])].sort(compareShapes).map(orderShape),
+    paperNote: doc.paperNote ?? '',
+    paperNoteUpdatedAt: doc.paperNoteUpdatedAt ?? 0,
   };
   return `${JSON.stringify(ordered, null, 2)}\n`;
 }
@@ -239,6 +249,8 @@ export function parseDoc(text: string): PaperDoc {
     readingSessions,
     annotations,
     shapes,
+    paperNote: str(o.paperNote),
+    paperNoteUpdatedAt: num(o.paperNoteUpdatedAt),
     createdAt: num(o.createdAt),
     updatedAt: num(o.updatedAt),
     deletedAt: typeof o.deletedAt === 'number' ? o.deletedAt : null,
