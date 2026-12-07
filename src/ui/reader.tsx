@@ -1442,6 +1442,7 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
     const rfBlock = target.closest('.rf-block') as HTMLElement | null;
     const rfPage = rfBlock?.closest('.rf-page[data-page]') as HTMLElement | null;
     if (rfBlock && rfPage && loaded) {
+      event.preventDefault();
       const page = Number(rfPage.dataset.page);
       const layout = await pageLayout(loaded.pdf, page);
       const indexes = [...rfBlock.querySelectorAll<HTMLElement>('[data-b]')]
@@ -1458,6 +1459,7 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
     // Original PDF: text layer hit-testing selects its paragraph-level layout block.
     const pdfPage = target.closest('.pdf-page[data-page]') as HTMLElement | null;
     if (pdfPage && loaded) {
+      event.preventDefault();
       const page = Number(pdfPage.dataset.page);
       const layout = await pageLayout(loaded.pdf, page);
       const pageBox = pdfPage.getBoundingClientRect();
@@ -1470,7 +1472,7 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
         const block = layout.blocks.find((candidate) =>
           (candidate.role === 'text' || candidate.role === 'heading') &&
           offset >= Math.min(...candidate.map.filter((value) => value >= 0)) &&
-          offset <= Math.max(...candidate.map.filter((value) => value >= 0)),
+          offset <= Math.max(...candidate.map.filter((value) => value >= 0)) + 1,
         );
         const text = block?.text.replace(/\s+/g, ' ').trim() ?? '';
         if (text.length > 2) {
