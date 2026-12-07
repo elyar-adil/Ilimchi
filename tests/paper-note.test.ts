@@ -21,7 +21,8 @@ describe('paper note formatting', () => {
     expect(math).toContain('<math');
     expect(math).toContain('<mfrac>');
     expect(math).toContain('<msubsup>');
-    expect(math).toContain('<msup>');
+    expect(math).toContain('<msubsup><mi>x</mi>');
+    expect(latexToMathML('x^2')).toContain('<msup>');
     expect(latexMathHtml('E=mc^2')).toContain('data-latex="E=mc^2"');
   });
 
