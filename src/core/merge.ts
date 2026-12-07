@@ -23,6 +23,10 @@ export function mergeDocs(a: PaperDoc, b: PaperDoc): PaperDoc {
   const progress: Progress = pickProgress(a.progress, b.progress);
   const readingSessions = mergeReadingSessions(a.readingSessions, b.readingSessions);
   const lastOpenedAt = Math.max(a.lastOpenedAt ?? 0, b.lastOpenedAt ?? 0);
+  const [paperNoteUpdatedAt, paperNote] = pick(
+    a.paperNoteUpdatedAt ?? 0, a.paperNote ?? '',
+    b.paperNoteUpdatedAt ?? 0, b.paperNote ?? '',
+  );
 
   const byId = new Map<string, Annotation>();
   for (const ann of [...a.annotations, ...b.annotations]) {
@@ -54,6 +58,8 @@ export function mergeDocs(a: PaperDoc, b: PaperDoc): PaperDoc {
     readingSessions,
     annotations,
     shapes,
+    paperNote,
+    paperNoteUpdatedAt,
     createdAt: Math.min(a.createdAt || b.createdAt, b.createdAt || a.createdAt),
     updatedAt: Math.max(a.updatedAt, b.updatedAt),
   };
