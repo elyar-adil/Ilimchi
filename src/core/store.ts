@@ -166,6 +166,7 @@ export class PaperStore {
       n = setField(n, 'authors', '', now);
       n = setField(n, 'tags', [], now);
       n = setField(n, 'deletedAt', now, now);
+      n = { ...n, paperNote: '', paperNoteUpdatedAt: now };
       n = {
         ...n,
         annotations: n.annotations.map((a) =>
