@@ -39,11 +39,11 @@ export function PaperNotes({ title, initialHtml, onSave, onClose }: Props) {
     ? markdownToNoteHtml(markdownRef.current?.value ?? markdown)
     : sanitizeNoteHtml(editorRef.current?.innerHTML ?? '');
 
-  const persist = async (raw: string) => {
+  const persist = async (raw: string): Promise<boolean> => {
     const html = sanitizeNoteHtml(raw);
     if (html === savedHtml.current) {
       setSaveState('saved');
-      return;
+      return true;
     }
     try {
       setSaveState('saving');
@@ -51,9 +51,11 @@ export function PaperNotes({ title, initialHtml, onSave, onClose }: Props) {
       await onSave(html);
       savedHtml.current = html;
       setSaveState('saved');
+      return true;
     } catch (e) {
       setSaveState('error');
       setError(e instanceof Error ? e.message : String(e));
+      return false;
     }
   };
 
@@ -66,12 +68,12 @@ export function PaperNotes({ title, initialHtml, onSave, onClose }: Props) {
     }, 650);
   };
 
-  const flush = async () => {
+  const flush = async (): Promise<boolean> => {
     if (saveTimer.current !== null) {
       window.clearTimeout(saveTimer.current);
       saveTimer.current = null;
     }
-    await persist(currentHtml());
+    return persist(currentHtml());
   };
 
   const saveSelection = () => {
@@ -237,8 +239,7 @@ export function PaperNotes({ title, initialHtml, onSave, onClose }: Props) {
   };
 
   const close = async () => {
-    await flush();
-    onClose();
+    if (await flush()) onClose();
   };
 
   useEffect(() => {
@@ -296,7 +297,16 @@ export function PaperNotes({ title, initialHtml, onSave, onClose }: Props) {
             <span class="paper-note-separator" />
             <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => {
               const href = window.prompt(tr('输入链接地址'));
-              if (href) command('createLink', href);
+              if (href) {
+                try {
+                  const url = new URL(href, window.location.href);
+                  if (!['http:', 'https:', 'mailto:'].includes(url.protocol)) throw new Error('unsafe');
+                  command('createLink', url.href);
+                } catch {
+                  setError(tr('链接地址无效'));
+                  setSaveState('error');
+                }
+              }
             }} title={tr('插入链接')}>↗</button>
             <label class="paper-note-tool-file" title={tr('插入图片')} onMouseDown={saveSelection}>
               <span>▧</span>
@@ -412,11 +422,12 @@ async function compressImage(file: File): Promise<string> {
   const objectUrl = URL.createObjectURL(file);
   try {
     const image = new Image();
-    image.src = objectUrl;
-    await new Promise<void>((resolve, reject) => {
+    const loaded = new Promise<void>((resolve, reject) => {
       image.onload = () => resolve();
       image.onerror = () => reject(new Error(tr('无法打开这张图片')));
     });
+    image.src = objectUrl;
+    await loaded;
     const scale = Math.min(1, 1800 / Math.max(image.naturalWidth, image.naturalHeight));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
