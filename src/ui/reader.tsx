@@ -41,15 +41,6 @@ import 'pdfjs-dist/web/pdf_viewer.css';
 
 const GAP = 16;
 
-interface PaperContextItem {
-  kind: 'text' | 'image';
-  x: number;
-  y: number;
-  content: string;
-  source: string;
-  alt?: string;
-}
-
 /** Capture a rendered PDF crop as a small, self-contained note image. */
 function canvasNoteImage(
   source: HTMLCanvasElement,
@@ -95,15 +86,6 @@ function canvasNoteImage(
 
 function escapeNoteText(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
-
-function trustedPaperImage(url: string): boolean {
-  try {
-    const parsed = new URL(url, window.location.href);
-    return parsed.protocol === 'https:' && parsed.hostname === 'arxiv.org';
-  } catch {
-    return false;
-  }
 }
 
 
@@ -218,7 +200,11 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
   const [width, setWidth] = useState(800);
   const [showSide, setShowSide] = useState(false);
   const [showPaperNotes, setShowPaperNotes] = useState(false);
-  const [paperContext, setPaperContext] = useState<PaperContextItem | null>(null);
+  const [screenshotMode, setScreenshotMode] = useState(false);
+  const [screenshotRect, setScreenshotRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const screenshotModeRef = useRef(false);
+  screenshotModeRef.current = screenshotMode;
+  const screenshotDrag = useRef<{ pointerId: number; startX: number; startY: number; canvas: HTMLCanvasElement; page: number } | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   /** 当前点选、可调整端点的高亮 */
   const [hlSel, setHlSel] = useState<string | null>(null);
@@ -353,6 +339,13 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (screenshotModeRef.current) {
+          screenshotDrag.current = null;
+          setScreenshotMode(false);
+          setScreenshotRect(null);
+          setTransErr(null);
+          return;
+        }
         setFocus(false);
         setTool('select');
         setHlSel(null);
@@ -1036,6 +1029,24 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
     setTool('select');
     setPrefs({ view: reflow ? 'pdf' : 'reflow' });
   };
+
+  const startPaperScreenshot = () => {
+    setShowPaperNotes(false);
+    setPending(null);
+    setRfHl(null);
+    setTool('select');
+    screenshotDrag.current = null;
+    setScreenshotRect(null);
+    if (reflow) setPrefs({ view: 'pdf' });
+    setScreenshotMode(true);
+  };
+
+  const cancelPaperScreenshot = () => {
+    screenshotDrag.current = null;
+    setScreenshotRect(null);
+    setScreenshotMode(false);
+    setTransErr(null);
+  };
   useEffect(() => {
     if (reflow || load.kind !== 'ready') return;
     const el = scrollRef.current;
@@ -1049,7 +1060,7 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
 
   // ---------- 选择 → 高亮 / 批注 ----------
   const onMouseUp = () => {
-    if (tool !== 'select') return;
+    if (screenshotModeRef.current || tool !== 'select') return;
     setTimeout(() => {
       const p = selectionToPending(window.getSelection()!);
       const el = scrollRef.current;
@@ -1082,6 +1093,116 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
     setPending(null);
     writeTouchSelection(null);
     window.getSelection()?.removeAllRanges();
+  };
+
+  const addSelectedTextToPaperNotes = async () => {
+    if (!pending) return;
+    const quote = pending.quote;
+    const source = tr('来源：PDF 第 {page} 页', { page: pending.page });
+    const addition = '<blockquote><p>' + escapeNoteText(quote) + '</p></blockquote><p><em>' + escapeNoteText(source) + '</em></p>';
+    try {
+      await store.mutate(paperId, (d) => {
+        const existing = d.paperNote ?? '';
+        const separator = existing.trim() ? '<p><br></p>' : '';
+        return setPaperNote(d, sanitizeNoteHtml(existing + separator + addition));
+      });
+      setPending(null);
+      writeTouchSelection(null);
+      window.getSelection()?.removeAllRanges();
+      setShowPaperNotes(true);
+    } catch {
+      setTransErr(tr('添加到论文笔记失败'));
+    }
+  };
+
+  const onScreenshotPointerDown = (event: PointerEvent) => {
+    if (!screenshotModeRef.current || event.button !== 0) return;
+    const target = event.target instanceof Element ? event.target : null;
+    const pageEl = target?.closest('.pdf-page[data-page]') as HTMLElement | null;
+    const canvas = pageEl?.querySelector('canvas') ?? null;
+    if (!pageEl || !canvas || canvas.width < 8 || canvas.height < 8) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 8 || rect.height < 8) return;
+    const startX = Math.max(rect.left, Math.min(rect.right, event.clientX));
+    const startY = Math.max(rect.top, Math.min(rect.bottom, event.clientY));
+    screenshotDrag.current = {
+      pointerId: event.pointerId,
+      startX,
+      startY,
+      canvas,
+      page: Number(pageEl.dataset.page) || currentPage,
+    };
+    try {
+      (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    } catch { /* pointer capture is not available in every embedded browser */ }
+    event.preventDefault();
+    event.stopPropagation();
+    setPending(null);
+    setScreenshotRect({ left: startX, top: startY, width: 0, height: 0 });
+  };
+
+  const onScreenshotPointerMove = (event: PointerEvent) => {
+    const drag = screenshotDrag.current;
+    if (!screenshotModeRef.current || !drag || drag.pointerId !== event.pointerId) return;
+    const rect = drag.canvas.getBoundingClientRect();
+    const x = Math.max(rect.left, Math.min(rect.right, event.clientX));
+    const y = Math.max(rect.top, Math.min(rect.bottom, event.clientY));
+    setScreenshotRect({
+      left: Math.min(drag.startX, x),
+      top: Math.min(drag.startY, y),
+      width: Math.abs(x - drag.startX),
+      height: Math.abs(y - drag.startY),
+    });
+    event.preventDefault();
+  };
+
+  const onScreenshotPointerUp = async (event: PointerEvent) => {
+    const drag = screenshotDrag.current;
+    if (!screenshotModeRef.current || !drag || drag.pointerId !== event.pointerId) return;
+    screenshotDrag.current = null;
+    event.preventDefault();
+    const rect = drag.canvas.getBoundingClientRect();
+    const endX = Math.max(rect.left, Math.min(rect.right, event.clientX));
+    const endY = Math.max(rect.top, Math.min(rect.bottom, event.clientY));
+    const left = Math.min(drag.startX, endX);
+    const top = Math.min(drag.startY, endY);
+    const width = Math.abs(endX - drag.startX);
+    const height = Math.abs(endY - drag.startY);
+    setScreenshotRect(null);
+    if (width < 12 || height < 12 || rect.width < 1 || rect.height < 1) {
+      setTransErr(tr('截图范围太小'));
+      return;
+    }
+    const image = canvasNoteImage(drag.canvas, {
+      x: (left - rect.left) * drag.canvas.width / rect.width,
+      y: (top - rect.top) * drag.canvas.height / rect.height,
+      w: width * drag.canvas.width / rect.width,
+      h: height * drag.canvas.height / rect.height,
+    });
+    if (!image) {
+      setTransErr(tr('截图失败'));
+      return;
+    }
+    const source = tr('来源：PDF 第 {page} 页', { page: drag.page });
+    const addition = '<p><img src="' + escapeNoteText(image) + '" alt="' + escapeNoteText(tr('论文截图')) + '"></p><p><em>' + escapeNoteText(source) + '</em></p>';
+    try {
+      await store.mutate(paperId, (d) => {
+        const existing = d.paperNote ?? '';
+        const separator = existing.trim() ? '<p><br></p>' : '';
+        return setPaperNote(d, sanitizeNoteHtml(existing + separator + addition));
+      });
+      setScreenshotMode(false);
+      setTransErr(null);
+      setShowPaperNotes(true);
+    } catch {
+      setTransErr(tr('截图失败'));
+    }
+  };
+
+  const onScreenshotPointerCancel = (event: PointerEvent) => {
+    if (screenshotDrag.current?.pointerId !== event.pointerId) return;
+    screenshotDrag.current = null;
+    setScreenshotRect(null);
   };
 
   const createHighlight = async (color: HighlightColor, withNote: boolean) => {
@@ -1389,135 +1510,8 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
   const pageCount = loaded?.pdf.numPages ?? doc.progress.pages;
 
 
-  const setPaperContextAt = (event: MouseEvent, item: Omit<PaperContextItem, 'x' | 'y'>) => {
-    event.preventDefault();
-    setPending(null);
-    setPaperContext({
-      ...item,
-      x: Math.max(8, Math.min(event.clientX, window.innerWidth - 250)),
-      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 80)),
-    });
-  };
-
-  /** Right-click a paragraph, an HTML figure, or a rasterized PDF crop to collect it in the paper notebook. */
-  const onPaperContextMenu = async (event: MouseEvent) => {
-    if (event.button !== 2 || showPaperNotes) return;
-    const target = event.target instanceof Element ? event.target : null;
-    if (!target || target.closest('.paper-note-window, .side, button, a, input, textarea, [contenteditable="true"]')) return;
-
-    // arXiv HTML offers real paragraph and image elements, so preserve the original image URL.
-    const htmlRoot = target.closest('.rf-html');
-    if (htmlRoot) {
-      const img = (target.closest('img') as HTMLImageElement | null) ??
-        (target.closest('figure')?.querySelector('img') as HTMLImageElement | null);
-      if (img?.src && trustedPaperImage(img.src)) {
-        setPaperContextAt(event, {
-          kind: 'image',
-          content: img.src,
-          alt: img.alt || tr('论文插图'),
-          source: tr('来源：arXiv HTML'),
-        });
-        return;
-      }
-      const block = target.closest('p, li, h1, h2, h3, h4, blockquote, .ltx_para') as HTMLElement | null;
-      const text = block?.innerText?.replace(/\s+/g, ' ').trim() ?? '';
-      if (text.length > 2) {
-        setPaperContextAt(event, { kind: 'text', content: text, source: tr('来源：arXiv HTML') });
-        return;
-      }
-    }
-
-    // PDF reflow keeps each figure crop in its own canvas.
-    const rfCrop = target.closest('.rf-crop');
-    if (rfCrop) {
-      const canvas = rfCrop.querySelector('canvas');
-      const image = canvas ? canvasNoteImage(canvas) : null;
-      if (image) {
-        setPaperContextAt(event, { kind: 'image', content: image, alt: tr('论文插图'), source: tr('来源：PDF 第 {page} 页', { page: currentPage }) });
-        return;
-      }
-    }
-
-    // PDF reflow paragraphs are grouped into one visual block; reconstruct from the original PDF blocks.
-    const rfBlock = target.closest('.rf-block') as HTMLElement | null;
-    const rfPage = rfBlock?.closest('.rf-page[data-page]') as HTMLElement | null;
-    if (rfBlock && rfPage && loaded) {
-      event.preventDefault();
-      const page = Number(rfPage.dataset.page);
-      const layout = await pageLayout(loaded.pdf, page);
-      const indexes = [...rfBlock.querySelectorAll<HTMLElement>('[data-b]')]
-        .map((el) => Number(el.dataset.b))
-        .filter((index, i, all) => Number.isInteger(index) && index >= 0 && index < layout.blocks.length && all.indexOf(index) === i)
-        .sort((a, b) => a - b);
-      const text = indexes.map((index) => layout.blocks[index].text).join(' ').replace(/\s+/g, ' ').trim();
-      if (text.length > 2) {
-        setPaperContextAt(event, { kind: 'text', content: text, source: tr('来源：PDF 第 {page} 页', { page }) });
-        return;
-      }
-    }
-
-    // Original PDF: text layer hit-testing selects its paragraph-level layout block.
-    const pdfPage = target.closest('.pdf-page[data-page]') as HTMLElement | null;
-    if (pdfPage && loaded) {
-      event.preventDefault();
-      const page = Number(pdfPage.dataset.page);
-      const layout = await pageLayout(loaded.pdf, page);
-      const pageBox = pdfPage.getBoundingClientRect();
-      const nx = (event.clientX - pageBox.left) / (pageBox.width || 1);
-      const ny = (event.clientY - pageBox.top) / (pageBox.height || 1);
-      const textLayer = target.closest('.textLayer') as HTMLElement | null;
-      const offset = textLayer ? rawOffsetAtPoint(textLayer, event.clientX, event.clientY) : null;
-
-      if (offset !== null) {
-        const block = layout.blocks.find((candidate) =>
-          (candidate.role === 'text' || candidate.role === 'heading') &&
-          offset >= Math.min(...candidate.map.filter((value) => value >= 0)) &&
-          offset <= Math.max(...candidate.map.filter((value) => value >= 0)) + 1,
-        );
-        const text = block?.text.replace(/\s+/g, ' ').trim() ?? '';
-        if (text.length > 2) {
-          setPaperContextAt(event, { kind: 'text', content: text, source: tr('来源：PDF 第 {page} 页', { page }) });
-          return;
-        }
-      }
-
-      // On the PDF canvas, figure regions are rendered as screenshots rather than DOM images.
-      const crop = layout.flow.find((item) =>
-        item.kind === 'crop' && nx >= item.x && nx <= item.x + item.w && ny >= item.y && ny <= item.y + item.h,
-      );
-      const canvas = pdfPage.querySelector('canvas');
-      if (crop && crop.kind === 'crop' && canvas) {
-        const image = canvasNoteImage(canvas, {
-          x: crop.x * canvas.width,
-          y: crop.y * canvas.height,
-          w: crop.w * canvas.width,
-          h: crop.h * canvas.height,
-        });
-        if (image) {
-          setPaperContextAt(event, { kind: 'image', content: image, alt: tr('论文插图'), source: tr('来源：PDF 第 {page} 页', { page }) });
-          return;
-        }
-      }
-    }
-  };
-
-  const addPaperContextToNotes = async () => {
-    if (!paperContext) return;
-    const source = '<p><em>' + escapeNoteText(paperContext.source) + '</em></p>';
-    const addition = paperContext.kind === 'text'
-      ? '<blockquote><p>' + escapeNoteText(paperContext.content) + '</p></blockquote>' + source
-      : '<p><img src="' + escapeNoteText(paperContext.content) + '" alt="' + escapeNoteText(paperContext.alt ?? tr('论文插图')) + '"></p>' + source;
-    await store.mutate(paperId, (d) => {
-      const existing = d.paperNote ?? '';
-      const separator = existing.trim() ? '<p><br></p>' : '';
-      return setPaperNote(d, sanitizeNoteHtml(existing + separator + addition));
-    });
-    setPaperContext(null);
-    setShowPaperNotes(true);
-  };
-
   return (
-    <div class="reader" data-tool={tool} data-focus={focus ? 'true' : undefined}>
+    <div class="reader" data-tool={tool} data-focus={focus ? 'true' : undefined} data-screenshot={screenshotMode ? 'true' : undefined}>
       {focus && (
         <button class="focus-exit" onClick={() => setFocus(false)} title={tr('退出专注')} aria-label={tr('退出专注')}>
           <Icon name="close" size={14} />
@@ -1593,7 +1587,7 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
         </div>
       )}
 
-      <div class="body" onContextMenu={onPaperContextMenu} onClick={() => paperContext && setPaperContext(null)}>
+      <div class="body">
         <div class="stage">
         {reflow && loaded && arxivHtml && !preferPdfReflow && !(showTrans && hasTrans) && (
           <HtmlReflow
@@ -1646,12 +1640,16 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
           />
         )}
         <div
-          class="viewer"
+          class={screenshotMode ? 'viewer screenshot-active' : 'viewer'}
           style={reflow && loaded ? { display: 'none' } : undefined}
           ref={scrollRef}
           onScroll={onScroll}
           onMouseUp={onMouseUp}
           onTouchEnd={onMouseUp}
+          onPointerDown={onScreenshotPointerDown}
+          onPointerMove={onScreenshotPointerMove}
+          onPointerUp={onScreenshotPointerUp}
+          onPointerCancel={onScreenshotPointerCancel}
         >
           {load.kind === 'loading' && (
             <div class="status">
@@ -1785,18 +1783,23 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
           </aside>
         )}
       </div>
-      {paperContext && (
-        <div
-          class="paper-context-menu"
-          role="menu"
-          style={{ left: paperContext.x, top: paperContext.y }}
-          onContextMenu={(e) => e.preventDefault()}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <button role="menuitem" onClick={() => void addPaperContextToNotes()}>
-            <Icon name="notebook" size={15} />
-            {paperContext.kind === 'image' ? tr('添加图片到论文笔记') : tr('添加段落到论文笔记')}
-          </button>
+      {screenshotMode && (
+        <div class="paper-screenshot-layer" aria-live="polite">
+          <div class="paper-screenshot-hint">
+            <span>{tr('拖动框选论文区域')}</span>
+            <button type="button" class="ghost small" onClick={cancelPaperScreenshot}>{tr('取消截图')}</button>
+          </div>
+          {screenshotRect && (
+            <div
+              class="paper-screenshot-selection"
+              style={{
+                left: `${screenshotRect.left}px`,
+                top: `${screenshotRect.top}px`,
+                width: `${screenshotRect.width}px`,
+                height: `${screenshotRect.height}px`,
+              }}
+            />
+          )}
         </div>
       )}
       {pending && tool === 'select' && (
@@ -1818,6 +1821,7 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
           ))}
           <span class="sel-sep" />
           <button class="ghost small on-dark" onClick={copySelectedText}>{tr('复制')}</button>
+          <button class="ghost small on-dark" onClick={() => void addSelectedTextToPaperNotes()}><Icon name="notebook" size={14} />{tr('添加到论文笔记')}</button>
           <button class="ghost small on-dark" onClick={() => createHighlight(prefs.color, true)}>{tr('批注')}</button>
         </div>
       )}
@@ -1848,6 +1852,7 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
           initialHtml={doc.paperNote ?? ''}
           onSave={(html) => store.mutate(paperId, (d) => setPaperNote(d, html))}
           onClose={() => setShowPaperNotes(false)}
+          onScreenshot={startPaperScreenshot}
         />
       )}
     </div>

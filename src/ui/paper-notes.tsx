@@ -8,12 +8,13 @@ interface Props {
   initialHtml: string;
   onSave: (html: string) => Promise<unknown>;
   onClose: () => void;
+  onScreenshot: () => void;
 }
 
 type SaveState = 'saved' | 'saving' | 'error';
 
 /** Full-page WYSIWYG notebook attached to the current paper. */
-export function PaperNotes({ title, initialHtml, onSave, onClose }: Props) {
+export function PaperNotes({ title, initialHtml, onSave, onClose, onScreenshot }: Props) {
   const editorRef = useRef<HTMLDivElement>(null);
   const markdownRef = useRef<HTMLTextAreaElement>(null);
   const saveTimer = useRef<number | null>(null);
@@ -242,6 +243,10 @@ export function PaperNotes({ title, initialHtml, onSave, onClose }: Props) {
     if (await flush()) onClose();
   };
 
+  const startScreenshot = async () => {
+    if (await flush()) onScreenshot();
+  };
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -266,6 +271,7 @@ export function PaperNotes({ title, initialHtml, onSave, onClose }: Props) {
             <span class={'paper-note-save ' + saveState} aria-live="polite">
               {saveState === 'saving' ? tr('正在保存…') : saveState === 'error' ? tr('保存失败') : tr('已保存')}
             </span>
+            <button class="icon-btn" onClick={() => void startScreenshot()} title={tr('截取论文区域')} aria-label={tr('截取论文区域')}><Icon name="crop" /></button>
             <button class="icon-btn" onClick={exportMarkdown} title={tr('导出 Markdown')} aria-label={tr('导出 Markdown')}>↓</button>
             <label class="icon-btn paper-note-import" title={tr('导入 Markdown')} aria-label={tr('导入 Markdown')}>
               ↑
