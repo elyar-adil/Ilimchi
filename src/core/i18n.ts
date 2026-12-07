@@ -406,13 +406,11 @@ const EN: Record<string, string> = {
   "打开论文笔记": "Open paper notes",
   "正在保存…": "Saving…",
   "保存失败": "Save failed",
-  "已保存": "Saved",
   "导出 Markdown": "Export Markdown",
   "导入 Markdown": "Import Markdown",
   "论文笔记格式": "Paper note formatting",
   "粗体": "Bold",
   "斜体": "Italic",
-  "下划线": "Underline",
   "删除线": "Strikethrough",
   "一级标题": "Heading 1",
   "二级标题": "Heading 2",
@@ -439,6 +437,5 @@ const EN: Record<string, string> = {
   "LaTeX 公式": "LaTeX equation",
   "例如：\\frac{1}{N}\\sum_{i=1}^{N} x_i": "e.g. \\frac{1}{N}\\sum_{i=1}^{N} x_i",
   "独立成行": "Display as a block",
-  "取消": "Cancel"
 
 };
