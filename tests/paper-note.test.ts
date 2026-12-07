@@ -20,8 +20,9 @@ describe('paper note formatting', () => {
     const math = latexToMathML("\\frac{1}{N}\\sum_{i=1}^{N} x_i^2", true);
     expect(math).toContain('<math');
     expect(math).toContain('<mfrac>');
-    expect(math).toContain('<msubsup>');
-    expect(math).toContain('<msubsup><mi>x</mi>');
+    expect(math).toContain('<munderover>');
+    expect(math).toContain('<msub>');
+    expect(math).toContain('<msup>');
     expect(latexToMathML('x^2')).toContain('<msup>');
     expect(latexMathHtml('E=mc^2')).toContain('data-latex="E=mc^2"');
   });
@@ -67,13 +68,21 @@ describe('paper note formatting', () => {
     expect(html).toContain('data:image/png;base64,aGVsbG8=');
     expect(html).toContain('alt="figure"');
   });
-  it('keeps official FlashRender project figures but rejects untrusted remote image URLs', () => {
-    const trusted = sanitizeNoteHtml('<p><img src="https://byeongjun-park.github.io/FlashRender/files/overview.png" alt="architecture"></p>');
-    const untrustedHost = sanitizeNoteHtml('<p><img src="https://example.com/FlashRender/files/overview.png" alt="bad"></p>');
-    const untrustedPath = sanitizeNoteHtml('<p><img src="https://byeongjun-park.github.io/other/overview.png" alt="bad"></p>');
-    expect(trusted).toContain('https://byeongjun-park.github.io/FlashRender/files/overview.png');
+  it('keeps the exact FlashRender paper figure host and path but rejects untrusted images', () => {
+    const trusted = sanitizeNoteHtml('<p><img src="https://paper-assets.alphaxiv.org/figures-normalized/figures/2609.03563v1/overview_FlashRender.png" alt="architecture"></p>');
+    const untrustedHost = sanitizeNoteHtml('<p><img src="https://example.com/figures-normalized/figures/2609.03563v1/overview.png" alt="bad"></p>');
+    const untrustedPath = sanitizeNoteHtml('<p><img src="https://paper-assets.alphaxiv.org/other/overview.png" alt="bad"></p>');
+    expect(trusted).toContain('https://paper-assets.alphaxiv.org/figures-normalized/figures/2609.03563v1/overview_FlashRender.png');
     expect(untrustedHost).not.toContain('example.com');
     expect(untrustedPath).not.toContain('overview.png');
+  });
+
+  it('re-renders legacy formulas through KaTeX MathML when notes are loaded', () => {
+    const html = sanitizeNoteHtml('<div class="note-math-block" data-latex="\\\\frac{1}{2}\\\\sum_{i=1}^{N} x_i^2">old output</div>');
+    expect(html).toContain('<mfrac>');
+    expect(html).toContain('<munderover>');
+    expect(html).toContain('<msup>');
+    expect(html).not.toContain('old output');
   });
 
 });
