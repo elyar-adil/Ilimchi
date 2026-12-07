@@ -66,7 +66,7 @@ export function sanitizeNoteHtml(source: string): string {
           (name === 'colspan' && (tag === 'TD' || tag === 'TH')) ||
           (name === 'rowspan' && (tag === 'TD' || tag === 'TH')) ||
           (name === 'data-latex' && (tag === 'SPAN' || tag === 'DIV')) ||
-          (name === 'class' && (tag === 'SPAN' || tag === 'DIV') && ['note-math', 'note-math-block'].includes(attr.value)) ||
+          (name === 'class' && (tag === 'SPAN' || tag === 'DIV') && ['note-math', 'note-math-block', 'katex'].includes(attr.value)) ||
           (isMath && MATH_ATTRS.has(name));
         if (!allowed) el.removeAttribute(attr.name);
       }
@@ -131,8 +131,11 @@ export function latexToMathML(latex: string, display = false): string {
       strict: 'ignore',
       trust: false,
     });
-    const math = rendered.match(/<math[\\s\\S]*?<\\/math>/);
-    if (math) return math[0];
+    const mathStart = rendered.indexOf('<math');
+    const mathEnd = rendered.indexOf('</math>', mathStart);
+    if (mathStart >= 0 && mathEnd > mathStart) {
+      return rendered.slice(mathStart, mathEnd + '</math>'.length);
+    }
   } catch {
     // Keep an invalid expression readable rather than breaking the note.
   }
