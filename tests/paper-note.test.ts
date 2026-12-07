@@ -67,4 +67,13 @@ describe('paper note formatting', () => {
     expect(html).toContain('data:image/png;base64,aGVsbG8=');
     expect(html).toContain('alt="figure"');
   });
+  it('keeps official FlashRender project figures but rejects untrusted remote image URLs', () => {
+    const trusted = sanitizeNoteHtml('<p><img src="https://byeongjun-park.github.io/FlashRender/files/overview.png" alt="architecture"></p>');
+    const untrustedHost = sanitizeNoteHtml('<p><img src="https://example.com/FlashRender/files/overview.png" alt="bad"></p>');
+    const untrustedPath = sanitizeNoteHtml('<p><img src="https://byeongjun-park.github.io/other/overview.png" alt="bad"></p>');
+    expect(trusted).toContain('https://byeongjun-park.github.io/FlashRender/files/overview.png');
+    expect(untrustedHost).not.toContain('example.com');
+    expect(untrustedPath).not.toContain('overview.png');
+  });
+
 });
