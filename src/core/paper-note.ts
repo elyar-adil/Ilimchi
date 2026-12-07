@@ -231,7 +231,7 @@ function inlineMarkdown(input: string): string {
   text = text.replace(codePattern, (_m, code: string) => hold('<code>' + escapeHtml(code) + '</code>'));
   text = text.replace(/\\\((.+?)\\\)/g, (_m, latex: string) => hold(latexMathHtml(latex)));
   text = text.replace(/(^|[^$])\$(?!\$)(.+?)\$(?!\$)/g, (_m, before: string, latex: string) => before + hold(latexMathHtml(latex)));
-  text = text.replace(/!\[([^\]]*)\]\((data:image\/[^)]+)\)/g, (_m, alt: string, src: string) => hold('<img alt="' + escapeHtml(alt) + '" src="' + escapeHtml(src) + '">'));
+  text = text.replace(/!\[([^\]]*)\]\(((?:data:image\/[^)]+|https:\/\/arxiv\.org\/[^)\s]+))\)/g, (_m, alt: string, src: string) => hold('<img alt="' + escapeHtml(alt) + '" src="' + escapeHtml(src) + '">'));
   text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+|mailto:[^)\s]+)\)/g, (_m, label: string, href: string) => hold('<a href="' + escapeHtml(href) + '">' + escapeHtml(label) + '</a>'));
   text = escapeHtml(text);
   text = text.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/__(.+?)__/g, '<strong>$1</strong>');
