@@ -39,7 +39,7 @@ export function sanitizeNoteHtml(source: string): string {
   if (typeof document === 'undefined') return '';
   const template = document.createElement('template');
   template.innerHTML = source;
-  const clean = (parent: ParentNode) => {
+  const clean = (parent: Node) => {
     for (const node of Array.from(parent.childNodes)) {
       if (node.nodeType !== Node.ELEMENT_NODE) continue;
       const el = node as HTMLElement;
@@ -52,7 +52,7 @@ export function sanitizeNoteHtml(source: string): string {
         const children = Array.from(el.childNodes);
         el.replaceWith(...children);
         for (const child of children) {
-          if (child.nodeType === Node.ELEMENT_NODE) clean(child as ParentNode);
+          if (child.nodeType === Node.ELEMENT_NODE) clean(child);
         }
         continue;
       }
