@@ -57,6 +57,11 @@ describe('paper note formatting', () => {
     expect(untrusted).not.toContain('example.com');
   });
 
+  it('imports trusted arXiv image links from Markdown', () => {
+    const html = markdownToNoteHtml('![plot](https://arxiv.org/html/2401.12345/x1.png)');
+    expect(html).toContain('https://arxiv.org/html/2401.12345/x1.png');
+  });
+
   it('keeps a bounded embedded image data URL', () => {
     const html = sanitizeNoteHtml('<p><img src="data:image/png;base64,aGVsbG8=" alt="figure"></p>');
     expect(html).toContain('data:image/png;base64,aGVsbG8=');
