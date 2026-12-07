@@ -1387,16 +1387,27 @@ button.link:hover:not(:disabled) { text-decoration: underline; filter: none; }
 .paper-note-editor hr { margin: 1.5em 0; border: 0; border-top: 1px solid var(--rule-2); }
 .paper-note-editor table { width: 100%; border-collapse: collapse; margin: 1em 0; font-size: 0.88em; }
 .paper-note-editor th, .paper-note-editor td { padding: 6px 9px; border: 1px solid var(--rule-2); text-align: left; }
-.paper-note-editor .note-math { display: inline-block; vertical-align: -0.18em; padding: 0 0.08em; }
+.paper-note-editor .note-math { display: inline-block; vertical-align: -0.12em; padding: 0 0.08em; }
 .paper-note-editor .note-math-block {
-  display: flex;
-  justify-content: center;
+  display: block;
   overflow-x: auto;
-  margin: 1.25em 0;
-  padding: 0.4em 0;
-  font-size: 1.08em;
+  max-width: 100%;
+  margin: 1.35em 0;
+  padding: 0.55em 0.25em;
+  text-align: center;
+  font-size: 1.12em;
 }
-.paper-note-editor math { max-width: 100%; font-family: Cambria Math, STIX Two Math, serif; }
+.paper-note-editor .katex { display: inline-block; max-width: 100%; }
+.paper-note-editor .note-math-block .katex { white-space: nowrap; }
+.paper-note-editor math {
+  max-width: 100%;
+  color: var(--ink);
+  font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", serif;
+  line-height: 1.6;
+}
+.paper-note-editor figure { margin: 1.5em 0; }
+.paper-note-editor figure img { width: 100%; max-height: none; margin: 0 auto; }
+.paper-note-editor figcaption { margin-top: 0.65em; color: var(--ink-3); font: 0.82em/1.55 var(--sans); text-align: center; }
 .paper-note-markdown {
   box-sizing: border-box;
   display: block;
