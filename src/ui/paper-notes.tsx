@@ -331,7 +331,7 @@ export function PaperNotes({ title, initialHtml, onSave, onClose }: Props) {
             onKeyUp={saveSelection}
             onClick={onEditorClick}
             onPaste={(event) => {
-              const e = event as ClipboardEvent;
+              const e = event as unknown as ClipboardEvent;
               const image = Array.from(e.clipboardData?.files ?? []).find((file) => file.type.startsWith('image/'));
               const html = e.clipboardData?.getData('text/html');
               const text = e.clipboardData?.getData('text/plain');
@@ -399,7 +399,7 @@ function safeFilename(value: string): string {
   return (value || 'paper-notes').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 100) || 'paper-notes';
 }
 
-function readDataUrl(file: File): Promise<string> {
+function readDataUrl(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error(tr('读取图片失败')));
