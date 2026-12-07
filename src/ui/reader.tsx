@@ -1793,10 +1793,10 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
             <div
               class="paper-screenshot-selection"
               style={{
-                left: ``${screenshotRect.left}px``,
-                top: ``${screenshotRect.top}px``,
-                width: ``${screenshotRect.width}px``,
-                height: ``${screenshotRect.height}px``,
+                left: `${screenshotRect.left}px`,
+                top: `${screenshotRect.top}px`,
+                width: `${screenshotRect.width}px`,
+                height: `${screenshotRect.height}px`,
               }}
             />
           )}
