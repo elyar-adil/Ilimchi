@@ -330,6 +330,15 @@ export function PaperNotes({ title, initialHtml, onSave, onClose }: Props) {
             onMouseUp={saveSelection}
             onKeyUp={saveSelection}
             onClick={onEditorClick}
+            onPaste={(event) => {
+              const e = event as ClipboardEvent;
+              const image = Array.from(e.clipboardData?.files ?? []).find((file) => file.type.startsWith('image/'));
+              const html = e.clipboardData?.getData('text/html');
+              const text = e.clipboardData?.getData('text/plain');
+              if (image) { e.preventDefault(); void addImage(image); }
+              else if (html) { e.preventDefault(); insertHtml(sanitizeNoteHtml(html)); }
+              else if (text) { e.preventDefault(); editorRef.current?.focus(); document.execCommand('insertText', false, text); scheduleSave(); }
+            }}
             onBlur={() => saveSelection()}
           />
           <textarea
