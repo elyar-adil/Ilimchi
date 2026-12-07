@@ -1388,6 +1388,132 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
   const loaded = load.kind === 'ready' ? load.loaded : null;
   const pageCount = loaded?.pdf.numPages ?? doc.progress.pages;
 
+
+  const setPaperContextAt = (event: MouseEvent, item: Omit<PaperContextItem, 'x' | 'y'>) => {
+    event.preventDefault();
+    setPending(null);
+    setPaperContext({
+      ...item,
+      x: Math.max(8, Math.min(event.clientX, window.innerWidth - 250)),
+      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 80)),
+    });
+  };
+
+  /** Right-click a paragraph, an HTML figure, or a rasterized PDF crop to collect it in the paper notebook. */
+  const onPaperContextMenu = async (event: MouseEvent) => {
+    if (event.button !== 2 || showPaperNotes) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target || target.closest('.paper-note-window, .side, button, a, input, textarea, [contenteditable="true"]')) return;
+
+    // arXiv HTML offers real paragraph and image elements, so preserve the original image URL.
+    const htmlRoot = target.closest('.rf-html');
+    if (htmlRoot) {
+      const img = (target.closest('img') as HTMLImageElement | null) ??
+        (target.closest('figure')?.querySelector('img') as HTMLImageElement | null);
+      if (img?.src && trustedPaperImage(img.src)) {
+        setPaperContextAt(event, {
+          kind: 'image',
+          content: img.src,
+          alt: img.alt || tr('论文插图'),
+          source: tr('来源：arXiv HTML'),
+        });
+        return;
+      }
+      const block = target.closest('p, li, h1, h2, h3, h4, blockquote, .ltx_para') as HTMLElement | null;
+      const text = block?.innerText?.replace(/\s+/g, ' ').trim() ?? '';
+      if (text.length > 2) {
+        setPaperContextAt(event, { kind: 'text', content: text, source: tr('来源：arXiv HTML') });
+        return;
+      }
+    }
+
+    // PDF reflow keeps each figure crop in its own canvas.
+    const rfCrop = target.closest('.rf-crop');
+    if (rfCrop) {
+      const canvas = rfCrop.querySelector('canvas');
+      const image = canvas ? canvasNoteImage(canvas) : null;
+      if (image) {
+        setPaperContextAt(event, { kind: 'image', content: image, alt: tr('论文插图'), source: tr('来源：PDF 第 {page} 页', { page: currentPage }) });
+        return;
+      }
+    }
+
+    // PDF reflow paragraphs are grouped into one visual block; reconstruct from the original PDF blocks.
+    const rfBlock = target.closest('.rf-block') as HTMLElement | null;
+    const rfPage = rfBlock?.closest('.rf-page[data-page]') as HTMLElement | null;
+    if (rfBlock && rfPage && loaded) {
+      const page = Number(rfPage.dataset.page);
+      const layout = await pageLayout(loaded.pdf, page);
+      const indexes = [...rfBlock.querySelectorAll<HTMLElement>('[data-b]')]
+        .map((el) => Number(el.dataset.b))
+        .filter((index, i, all) => Number.isInteger(index) && index >= 0 && index < layout.blocks.length && all.indexOf(index) === i)
+        .sort((a, b) => a - b);
+      const text = indexes.map((index) => layout.blocks[index].text).join(' ').replace(/\s+/g, ' ').trim();
+      if (text.length > 2) {
+        setPaperContextAt(event, { kind: 'text', content: text, source: tr('来源：PDF 第 {page} 页', { page }) });
+        return;
+      }
+    }
+
+    // Original PDF: text layer hit-testing selects its paragraph-level layout block.
+    const pdfPage = target.closest('.pdf-page[data-page]') as HTMLElement | null;
+    if (pdfPage && loaded) {
+      const page = Number(pdfPage.dataset.page);
+      const layout = await pageLayout(loaded.pdf, page);
+      const pageBox = pdfPage.getBoundingClientRect();
+      const nx = (event.clientX - pageBox.left) / (pageBox.width || 1);
+      const ny = (event.clientY - pageBox.top) / (pageBox.height || 1);
+      const textLayer = target.closest('.textLayer') as HTMLElement | null;
+      const offset = textLayer ? rawOffsetAtPoint(textLayer, event.clientX, event.clientY) : null;
+
+      if (offset !== null) {
+        const block = layout.blocks.find((candidate) =>
+          (candidate.role === 'text' || candidate.role === 'heading') &&
+          candidate.map.some((value) => value >= 0 && value <= offset) &&
+          candidate.map.some((value) => value >= offset - 1),
+        );
+        const text = block?.text.replace(/\s+/g, ' ').trim() ?? '';
+        if (text.length > 2) {
+          setPaperContextAt(event, { kind: 'text', content: text, source: tr('来源：PDF 第 {page} 页', { page }) });
+          return;
+        }
+      }
+
+      // On the PDF canvas, figure regions are rendered as screenshots rather than DOM images.
+      const crop = layout.flow.find((item) =>
+        item.kind === 'crop' && nx >= item.x && nx <= item.x + item.w && ny >= item.y && ny <= item.y + item.h,
+      );
+      const canvas = pdfPage.querySelector('canvas');
+      if (crop && crop.kind === 'crop' && canvas) {
+        const image = canvasNoteImage(canvas, {
+          x: crop.x * canvas.width,
+          y: crop.y * canvas.height,
+          w: crop.w * canvas.width,
+          h: crop.h * canvas.height,
+        });
+        if (image) {
+          setPaperContextAt(event, { kind: 'image', content: image, alt: tr('论文插图'), source: tr('来源：PDF 第 {page} 页', { page }) });
+          return;
+        }
+      }
+    }
+  };
+
+  const addPaperContextToNotes = async () => {
+    if (!paperContext) return;
+    const source = '<p><em>' + escapeNoteText(paperContext.source) + '</em></p>';
+    const addition = paperContext.kind === 'text'
+      ? '<blockquote><p>' + escapeNoteText(paperContext.content) + '</p></blockquote>' + source
+      : '<p><img src="' + escapeNoteText(paperContext.content) + '" alt="' + escapeNoteText(paperContext.alt ?? tr('论文插图')) + '"></p>' + source;
+    await store.mutate(paperId, (d) => {
+      const existing = d.paperNote ?? '';
+      const separator = existing.trim() ? '<p><br></p>' : '';
+      return setPaperNote(d, sanitizeNoteHtml(existing + separator + addition));
+    });
+    setPaperContext(null);
+    setShowPaperNotes(true);
+  };
+
   return (
     <div class="reader" data-tool={tool} data-focus={focus ? 'true' : undefined}>
       {focus && (
