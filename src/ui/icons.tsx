@@ -2,7 +2,7 @@ export type IconName =
   | 'reflow'
   | 'back' | 'select' | 'text' | 'pen' | 'marker' | 'eraser' | 'sidebar' | 'gear' | 'plus' | 'minus'
   | 'search' | 'library' | 'trash' | 'tag' | 'sun' | 'moon' | 'auto' | 'sync' | 'close'
-  | 'check' | 'folder' | 'untag' | 'sort' | 'list' | 'edit' | 'undo' | 'redo' | 'focus';
+  | 'check' | 'folder' | 'untag' | 'sort' | 'list' | 'edit' | 'undo' | 'redo' | 'focus' | 'notebook';
 
 /** 统一的 1.6 线宽线性图标，24 网格。 */
 export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
@@ -54,4 +54,5 @@ const PATHS: Record<IconName, preact.JSX.Element> = {
   sort: <path d="M7 4.5v15M4 7.5l3-3 3 3M17 19.5v-15M14 16.5l3 3 3-3" />,
   list: <path d="M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01" />,
   edit: <path d="M4.5 19.5h4L19 9a2.1 2.1 0 0 0-3-3L5.5 16.5z" />,
+  notebook: <><path d="M6 4.5h13v15H6a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2z" /><path d="M8 8h8M8 12h8M8 16h5M4 8h2M4 12h2M4 16h2" /></>,
 };

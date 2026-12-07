@@ -1,0 +1,58 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from 'vitest';
+import { latexMathHtml, latexToMathML, markdownToNoteHtml, noteHtmlToMarkdown, sanitizeNoteHtml } from '../src/core/paper-note';
+
+describe('paper note formatting', () => {
+  it('imports headings, lists, emphasis, quotes and inline code as rich HTML', () => {
+    const tick = String.fromCharCode(96);
+    const markdown = '# Method\n\nA **careful** and *reproducible* experiment.\n\n- first\n- second\n\n1. measure\n2. compare\n\n> Key observation\n\n' + tick + 'loss.backward()' + tick;
+    const html = markdownToNoteHtml(markdown);
+    expect(html).toContain('<h1>Method</h1>');
+    expect(html).toContain('<strong>careful</strong>');
+    expect(html).toContain('<em>reproducible</em>');
+    expect(html).toContain('<ul>');
+    expect(html).toContain('<ol>');
+    expect(html).toContain('<blockquote>');
+    expect(html).toContain('<code>loss.backward()</code>');
+  });
+
+  it('renders common LaTeX constructs to native MathML', () => {
+    const math = latexToMathML("\\frac{1}{N}\\sum_{i=1}^{N} x_i^2", true);
+    expect(math).toContain('<math');
+    expect(math).toContain('<mfrac>');
+    expect(math).toContain('<msubsup>');
+    expect(math).toContain('<msubsup><mi>x</mi>');
+    expect(latexToMathML('x^2')).toContain('<msup>');
+    expect(latexMathHtml('E=mc^2')).toContain('data-latex="E=mc^2"');
+  });
+
+  it('round-trips Markdown structures and LaTeX source', () => {
+    const source = '# Results\n\n- one\n- two\n\n$$\nE = mc^2\n$$';
+    const html = markdownToNoteHtml(source);
+    const exported = noteHtmlToMarkdown(html);
+    expect(exported).toContain('# Results');
+    expect(exported).toContain('- one');
+    expect(exported).toContain('- two');
+    expect(exported).toContain('E = mc^2');
+  });
+
+  it('removes executable markup, unsafe URLs and non-data image sources', () => {
+    const html = sanitizeNoteHtml(
+      '<p onclick="alert(1)">safe<script>alert(2)</script></p>' +
+      '<img src="https://attacker.invalid/pixel" onerror="alert(3)">' +
+      '<a href="javascript:alert(4)">bad link</a>',
+    );
+    expect(html).toContain('<p>safe</p>');
+    expect(html).not.toContain('<script');
+    expect(html).not.toContain('onclick');
+    expect(html).not.toContain('attacker.invalid');
+    expect(html).not.toContain('javascript:');
+    expect(html).not.toContain('onerror');
+  });
+
+  it('keeps a bounded embedded image data URL', () => {
+    const html = sanitizeNoteHtml('<p><img src="data:image/png;base64,aGVsbG8=" alt="figure"></p>');
+    expect(html).toContain('data:image/png;base64,aGVsbG8=');
+    expect(html).toContain('alt="figure"');
+  });
+});

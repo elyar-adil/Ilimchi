@@ -1,6 +1,6 @@
 /** 数据模型。所有持久化到 GitHub 的结构都在这里定义。 */
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export type HighlightColor = 'yellow' | 'green' | 'blue' | 'pink' | 'purple';
 export const HIGHLIGHT_COLORS: HighlightColor[] = ['yellow', 'green', 'blue', 'pink', 'purple'];
@@ -112,6 +112,9 @@ export interface PaperDoc {
   lastOpenedAt: number;
   /** 每个阅读会话累计的毫秒数；合并时按会话 ID 取最大值再求和。 */
   readingSessions: Record<string, number>;
+  /** WYSIWYG paper notebook content (sanitized HTML with embedded image data). */
+  paperNote: string;
+  paperNoteUpdatedAt: number;
   annotations: Annotation[];
   shapes: Shape[];
   createdAt: number;

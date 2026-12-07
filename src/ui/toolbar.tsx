@@ -24,6 +24,8 @@ interface TopProps {
   onFit: () => void;
   sidebarOpen: boolean;
   onToggleSide: () => void;
+  paperNoteOpen: boolean;
+  onTogglePaperNote: () => void;
   onOpenSettings: () => void;
   /** 专注模式：隐藏所有界面，只留正文 */
   onFocus: () => void;
@@ -62,6 +64,9 @@ export function TopBar(p: TopProps) {
       )}
       <button class={`icon-btn ${p.sidebarOpen ? 'on' : ''}`} onClick={p.onToggleSide} title={tr('笔记')} aria-label={tr('显示或隐藏笔记')}>
         <Icon name="sidebar" />
+      </button>
+      <button class={`icon-btn ${p.paperNoteOpen ? 'on' : ''}`} onClick={p.onTogglePaperNote} title={tr('论文笔记')} aria-label={tr('打开论文笔记')} aria-pressed={p.paperNoteOpen}>
+        <Icon name="notebook" />
       </button>
       {p.ai}
       <button class="icon-btn" onClick={p.onFocus} title={tr('专注阅读')} aria-label={tr('专注阅读')}>

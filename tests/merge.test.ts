@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mergeDocs } from '../src/core/merge';
-import { addAnnotation, newPaper, parseDoc, removeAnnotation, serialize, setField, setProgress, updateAnnotation } from '../src/core/model';
+import { addAnnotation, newPaper, parseDoc, removeAnnotation, serialize, setField, setPaperNote, setProgress, updateAnnotation } from '../src/core/model';
 import { arxivRef } from '../src/core/ids';
 import type { Annotation, PaperDoc } from '../src/core/types';
 
@@ -69,6 +69,25 @@ describe('mergeDocs 多设备合并', () => {
     const m = mergeDocs(deleted, edited);
     expect(m.annotations.find((a) => a.id === 'x')!.deletedAt).toBe(3000);
     expect(mergeDocs(edited, deleted)).toEqual(m);
+  });
+
+  it('论文长篇笔记按更新时间合并，并保持交换律', () => {
+    const b0 = base();
+    const a = setPaperNote(b0, '<h1>Older</h1>', 2000);
+    const b = setPaperNote(b0, '<h1>Latest</h1>', 3000);
+    expect(mergeDocs(a, b).paperNote).toBe('<h1>Latest</h1>');
+    expect(mergeDocs(b, a).paperNote).toBe('<h1>Latest</h1>');
+    expect(mergeDocs(a, b).paperNoteUpdatedAt).toBe(3000);
+    expect(serialize(mergeDocs(a, b))).toBe(serialize(mergeDocs(b, a)));
+  });
+
+  it('旧 schema 笔记文件没有 paperNote 时自动补空值', () => {
+    const legacy = JSON.parse(serialize(base())) as Record<string, unknown>;
+    delete legacy.paperNote;
+    delete legacy.paperNoteUpdatedAt;
+    const restored = parseDoc(JSON.stringify(legacy));
+    expect(restored.paperNote).toBe('');
+    expect(restored.paperNoteUpdatedAt).toBe(0);
   });
 
   it('阅读进度：较新者胜出', () => {

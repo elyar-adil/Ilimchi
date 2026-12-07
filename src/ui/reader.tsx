@@ -4,7 +4,7 @@ import { arxivRef, normalizeVersion, parseArxivId, withVersion } from '../core/i
 import { fetchArxivMeta, isNewerVersion } from '../core/arxivmeta';
 import {
   addAnnotation, addShape, liveAnnotations, liveShapes, newId, removeAnnotation, removeShape,
-  setField, setProgress, updateAnnotation, updateShape, displayTitle,
+  setField, setProgress, updateAnnotation, updateShape, displayTitle, setPaperNote,
 } from '../core/model';
 import { contextOf, locateQuote } from '../core/anchor';
 import { loadPdf, importLocalPdf, PdfLoadError } from '../core/pdfsource';
@@ -34,6 +34,7 @@ import { pageLayout } from '../pdf/layoutcache';
 import { rangesInBlock, transByBlock } from '../core/reflowmap';
 import { aiAlign, alignCacheKey, heuristicAlign, loadAligned, saveAligned, type AlignReq, type Span } from '../core/hlalign';
 import { Icon } from './icons';
+import { PaperNotes } from './paper-notes';
 import { askConfirm } from './confirm';
 import 'pdfjs-dist/web/pdf_viewer.css';
 
@@ -148,6 +149,7 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
   const zoomAnchor = useRef<{ ratio: number; y: number; ax: number; dx: number } | null>(null);
   const [width, setWidth] = useState(800);
   const [showSide, setShowSide] = useState(false);
+  const [showPaperNotes, setShowPaperNotes] = useState(false);
   const [focusId, setFocusId] = useState<string | null>(null);
   /** 当前点选、可调整端点的高亮 */
   const [hlSel, setHlSel] = useState<string | null>(null);
@@ -1340,6 +1342,8 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
           setShowSide((s) => !s);
           setPrefs({ sidebar: !showSide });
         }}
+        paperNoteOpen={showPaperNotes}
+        onTogglePaperNote={() => setShowPaperNotes((v) => !v)}
         onOpenSettings={onOpenSettings}
         onFocus={() => setFocus(true)}
         toolsOpen={toolsOpen}
@@ -1627,6 +1631,14 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
           </div>
         );
       })()}
+      {showPaperNotes && (
+        <PaperNotes
+          title={displayTitle(doc)}
+          initialHtml={doc.paperNote ?? ''}
+          onSave={(html) => store.mutate(paperId, (d) => setPaperNote(d, html))}
+          onClose={() => setShowPaperNotes(false)}
+        />
+      )}
     </div>
   );
 }
