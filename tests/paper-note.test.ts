@@ -21,8 +21,7 @@ describe('paper note formatting', () => {
     expect(math).toContain('<math');
     expect(math).toContain('<mfrac>');
     expect(math).toContain('<munderover>');
-    expect(math).toContain('<msub>');
-    expect(math).toContain('<msup>');
+    expect(math).toContain('<msubsup>');
     expect(latexToMathML('x^2')).toContain('<msup>');
     expect(latexMathHtml('E=mc^2')).toContain('data-latex="E=mc^2"');
   });
@@ -80,8 +79,9 @@ describe('paper note formatting', () => {
   it('re-renders legacy formulas through KaTeX MathML when notes are loaded', () => {
     const html = sanitizeNoteHtml('<div class="note-math-block" data-latex="\\frac{1}{2}\\sum_{i=1}^{N} x_i^2">old output</div>');
     expect(html).toContain('<mfrac>');
+    expect(html).toContain('<math');
     expect(html).toContain('<munderover>');
-    expect(html).toContain('<msup>');
+    expect(html).toContain('<msubsup>');
     expect(html).not.toContain('old output');
   });
 
