@@ -1469,8 +1469,8 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
       if (offset !== null) {
         const block = layout.blocks.find((candidate) =>
           (candidate.role === 'text' || candidate.role === 'heading') &&
-          candidate.map.some((value) => value >= 0 && value <= offset) &&
-          candidate.map.some((value) => value >= offset - 1),
+          offset >= Math.min(...candidate.map.filter((value) => value >= 0)) &&
+          offset <= Math.max(...candidate.map.filter((value) => value >= 0)),
         );
         const text = block?.text.replace(/\s+/g, ' ').trim() ?? '';
         if (text.length > 2) {
@@ -1591,7 +1591,7 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
         </div>
       )}
 
-      <div class="body">
+      <div class="body" onContextMenu={onPaperContextMenu} onClick={() => paperContext && setPaperContext(null)}>
         <div class="stage">
         {reflow && loaded && arxivHtml && !preferPdfReflow && !(showTrans && hasTrans) && (
           <HtmlReflow
@@ -1783,6 +1783,20 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
           </aside>
         )}
       </div>
+      {paperContext && (
+        <div
+          class="paper-context-menu"
+          role="menu"
+          style={{ left: paperContext.x, top: paperContext.y }}
+          onContextMenu={(e) => e.preventDefault()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button role="menuitem" onClick={() => void addPaperContextToNotes()}>
+            <Icon name="notebook" size={15} />
+            {paperContext.kind === 'image' ? tr('添加图片到论文笔记') : tr('添加段落到论文笔记')}
+          </button>
+        </div>
+      )}
       {pending && tool === 'select' && (
         <div
           class="selection-bar"
