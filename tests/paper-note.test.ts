@@ -50,6 +50,13 @@ describe('paper note formatting', () => {
     expect(html).not.toContain('onerror');
   });
 
+  it('keeps trusted arXiv figure URLs but rejects other remote hosts', () => {
+    const trusted = sanitizeNoteHtml('<p><img src="https://arxiv.org/html/2401.12345/x1.png" alt="figure"></p>');
+    const untrusted = sanitizeNoteHtml('<p><img src="https://example.com/figure.png" alt="figure"></p>');
+    expect(trusted).toContain('https://arxiv.org/html/2401.12345/x1.png');
+    expect(untrusted).not.toContain('example.com');
+  });
+
   it('keeps a bounded embedded image data URL', () => {
     const html = sanitizeNoteHtml('<p><img src="data:image/png;base64,aGVsbG8=" alt="figure"></p>');
     expect(html).toContain('data:image/png;base64,aGVsbG8=');
