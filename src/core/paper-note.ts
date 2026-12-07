@@ -44,7 +44,7 @@ export function sanitizeNoteHtml(source: string): string {
     for (const node of Array.from(parent.childNodes)) {
       if (node.nodeType !== Node.ELEMENT_NODE) continue;
       const el = node as HTMLElement;
-      const tag = el.tagName;
+      const tag = el.tagName.toUpperCase();
       if (DROP_CONTENT.has(tag)) {
         el.remove();
         continue;
