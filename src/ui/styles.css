@@ -1503,38 +1503,50 @@ button.link:hover:not(:disabled) { text-decoration: underline; filter: none; }
 @media (hover: none) { .focus-exit { opacity: 0.7; } }
 
 
-/* ---------- 从论文正文收集到长篇笔记 ---------- */
-.paper-context-menu {
-  position: fixed;
-  z-index: 140;
-  min-width: 206px;
-  max-width: min(260px, calc(100vw - 16px));
-  padding: 5px;
-  border: 1px solid var(--rule-2);
-  border-radius: 9px;
-  background: var(--paper);
-  box-shadow: var(--float);
-  animation: rise 100ms var(--ease);
+
+
+/* ---------- 论文区域截图 ---------- */
+.reader[data-screenshot="true"] .viewer {
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
-.paper-context-menu button {
-  width: 100%;
-  min-height: 36px;
+.reader[data-screenshot="true"] .viewer .textLayer {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.paper-screenshot-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 10002;
+  pointer-events: none;
+  cursor: crosshair;
+}
+.paper-screenshot-hint {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 10px;
-  border-radius: 6px;
-  background: transparent;
+  gap: 12px;
+  padding: 7px 9px 7px 14px;
+  border: 1px solid var(--rule-2);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--paper) 94%, transparent);
   color: var(--ink);
-  font-size: 13px;
-  text-align: left;
+  box-shadow: var(--float);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: auto;
 }
-.paper-context-menu button:hover:not(:disabled) {
-  background: var(--pencil-wash);
-  color: var(--pencil);
-  filter: none;
-}
-.paper-context-menu button:focus-visible {
-  outline: 2px solid var(--pencil);
-  outline-offset: -2px;
+.paper-screenshot-selection {
+  position: fixed;
+  z-index: 10003;
+  border: 2px solid var(--pencil);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--pencil) 9%, transparent);
+  box-shadow: 0 0 0 9999px rgba(12, 16, 22, 0.2);
+  pointer-events: none;
 }
