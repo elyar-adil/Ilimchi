@@ -11,6 +11,7 @@ import { navigate, paperHash, useStoreRerender, useSyncStatus } from './nav';
 import { SyncBadge } from './shared';
 import { Icon, type IconName } from './icons';
 import { askConfirm } from './confirm';
+import { buildTagTree, isTagInBranch, normalizeTagPath, removeTagBranch, renameTagBranch, tagLeaf, type TagNode } from '../core/tags';
 
 type View = { kind: 'all' } | { kind: 'untagged' } | { kind: 'trash' } | { kind: 'tag'; tag: string };
 
@@ -55,16 +56,20 @@ export function Library({ store, onOpenSettings }: { store: PaperStore; onOpenSe
   const trashed = store.list(true).filter((p) => p.deletedAt !== null);
   const tags = useMemo(() => {
     const count = new Map<string, number>();
-    for (const p of all) for (const t of p.tags) count.set(t, (count.get(t) ?? 0) + 1);
-    return [...count].sort((a, b) => a[0].localeCompare(b[0], 'zh-Hans-CN'));
+    for (const p of all) for (const t of p.tags) {
+      const path = normalizeTagPath(t);
+      if (path) count.set(path, (count.get(path) ?? 0) + 1);
+    }
+    return [...count].sort((a, b) => a[0].localeCompare(b[0], 'zh-Hans-CN', { numeric: true, sensitivity: 'base' }));
   }, [store.getVersion()]);
+  const tagTree = useMemo(() => buildTagTree(all), [store.getVersion()]);
   const untaggedCount = all.filter((p) => p.tags.length === 0).length;
 
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const base = view.kind === 'trash' ? trashed : all;
     const list = base
-      .filter((p) => (view.kind === 'tag' ? p.tags.includes(view.tag) : view.kind === 'untagged' ? p.tags.length === 0 : true))
+      .filter((p) => (view.kind === 'tag' ? p.tags.some((t) => isTagInBranch(t, view.tag)) : view.kind === 'untagged' ? p.tags.length === 0 : true))
       .filter((p) => !needle || `${p.title} ${p.authors} ${p.tags.join(' ')} ${p.id}`.toLowerCase().includes(needle));
     const key = (p: PaperDoc) => {
       if (sort === 'added') return -p.createdAt;
@@ -177,7 +182,7 @@ export function Library({ store, onOpenSettings }: { store: PaperStore; onOpenSe
     await Promise.all(
       ids.map((id) =>
         store.mutate(id, (d) => {
-          const next = [...new Set(apply(d.tags).map((t) => t.trim()).filter(Boolean))];
+          const next = [...new Set(apply(d.tags).map(normalizeTagPath).filter(Boolean))];
           return setField(d, 'tags', next);
         }),
       ),
@@ -185,25 +190,27 @@ export function Library({ store, onOpenSettings }: { store: PaperStore; onOpenSe
   };
 
   const submitTagBar = async () => {
-    const name = tagInput.trim();
+    const name = normalizeTagPath(tagInput);
     if (!name || !tagBar) return;
     const ids = [...picked];
     if (tagBar === 'add') await changeTags(ids, (cur) => [...cur, name]);
-    else await changeTags(ids, (cur) => cur.filter((t) => t !== name));
+    else await changeTags(ids, (cur) => removeTagBranch(cur, name));
     setTagInput('');
     setTagBar(null);
   };
 
+  /** 重命名分类时，整条子树一起移动；输入路径可同时改变父级。 */
   const renameTag = async (from: string, to: string) => {
-    const name = to.trim();
-    if (!name || name === from) return;
-    await changeTags(
-      all.filter((p) => p.tags.includes(from)).map((p) => p.id),
-      (cur) => cur.map((t) => (t === from ? name : t)),
-    );
-    if (view.kind === 'tag' && view.tag === from) setView({ kind: 'tag', tag: name });
+    const name = normalizeTagPath(to);
+    if (!name || name === from || isTagInBranch(name, from)) return;
+    const affected = all.filter((p) => p.tags.some((t) => isTagInBranch(t, from)));
+    await changeTags(affected.map((p) => p.id), (cur) => renameTagBranch(cur, from, name));
+    if (view.kind === 'tag' && isTagInBranch(view.tag, from)) {
+      setView({ kind: 'tag', tag: name + view.tag.slice(from.length) });
+    }
   };
 
+  /** 删除父级会移除整棵子树的标签，但不会删除论文或笔记。 */
   const deleteTag = async (tag: string, n: number) => {
     const ok = await askConfirm({
       title: tr('删除标签「{tag}」？', { tag }),
@@ -212,11 +219,9 @@ export function Library({ store, onOpenSettings }: { store: PaperStore; onOpenSe
       danger: true,
     });
     if (!ok) return;
-    await changeTags(
-      all.filter((p) => p.tags.includes(tag)).map((p) => p.id),
-      (cur) => cur.filter((t) => t !== tag),
-    );
-    if (view.kind === 'tag' && view.tag === tag) setView({ kind: 'all' });
+    const affected = all.filter((p) => p.tags.some((t) => isTagInBranch(t, tag)));
+    await changeTags(affected.map((p) => p.id), (cur) => removeTagBranch(cur, tag));
+    if (view.kind === 'tag' && isTagInBranch(view.tag, tag)) setView({ kind: 'all' });
   };
 
   const inTrash = view.kind === 'trash';
@@ -231,22 +236,28 @@ export function Library({ store, onOpenSettings }: { store: PaperStore; onOpenSe
           <NavItem icon="trash" label={tr('回收站')} count={trashed.length} active={sameView(view, { kind: 'trash' })} onClick={() => setView({ kind: 'trash' })} />
         </nav>
 
-        {tags.length > 0 && (
+        {tagTree.length > 0 && (
           <>
             <div class="nav-title nav-title-row">
-              <span>{tr('标签')}</span>
-              <button class="icon-btn tiny" onClick={() => setEditingTags((v) => !v)} title={editingTags ? tr('完成') : tr('编辑标签')} aria-label={editingTags ? tr('完成') : tr('编辑标签')}>
+              <span>{tr('分类')}</span>
+              <button class="icon-btn tiny" onClick={() => setEditingTags((v) => !v)} title={editingTags ? tr('完成') : tr('编辑分类')} aria-label={editingTags ? tr('完成') : tr('编辑分类')}>
                 <Icon name={editingTags ? 'check' : 'edit'} size={12} />
               </button>
             </div>
-            <nav class="nav">
-              {tags.map(([t, n]) =>
-                editingTags ? (
-                  <TagEditRow key={t} name={t} count={n} onRename={(to) => renameTag(t, to)} onDelete={() => deleteTag(t, n)} />
-                ) : (
-                  <NavItem key={t} label={t} count={n} active={sameView(view, { kind: 'tag', tag: t })} onClick={() => setView({ kind: 'tag', tag: t })} />
-                ),
-              )}
+            {editingTags && <div class="tag-tree-help">{tr('使用 / 建立子分类')}</div>}
+            <nav class="tag-tree">
+              {tagTree.map((node) => (
+                <TagTreeItem
+                  key={node.path}
+                  node={node}
+                  depth={0}
+                  editing={editingTags}
+                  view={view}
+                  onSelect={(path) => setView({ kind: 'tag', tag: path })}
+                  onRename={renameTag}
+                  onDelete={deleteTag}
+                />
+              ))}
             </nav>
           </>
         )}
@@ -337,7 +348,7 @@ export function Library({ store, onOpenSettings }: { store: PaperStore; onOpenSe
               <input
                 value={tagInput}
                 onInput={(e) => setTagInput((e.target as HTMLInputElement).value)}
-                placeholder={tagBar === 'add' ? tr('新标签名') : tr('要移除的标签')}
+                placeholder={tagBar === 'add' ? tr('新标签名（使用 / 建立子分类）') : tr('要移除的标签')}
                 list={tagBar === 'remove' ? 'bulk-tags' : undefined}
                 autoFocus
                 aria-label={tagBar === 'add' ? tr('添加标签') : tr('移除标签')}
@@ -412,6 +423,70 @@ function AddPopover({ busy, error, onSubmit, onLocal, onClose }: {
   );
 }
 
+function TagTreeItem({ node, depth, editing, view, onSelect, onRename, onDelete }: {
+  node: TagNode;
+  depth: number;
+  editing: boolean;
+  view: View;
+  onSelect: (path: string) => void;
+  onRename: (from: string, to: string) => void;
+  onDelete: (path: string, count: number) => void;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const hasChildren = node.children.length > 0;
+  const active = view.kind === 'tag' && view.tag === node.path;
+
+  return (
+    <>
+      <div class="tag-tree-row" style={{ paddingLeft: depth * 14 + 'px' }}>
+        {hasChildren ? (
+          <button
+            type="button"
+            class="tag-tree-toggle"
+            onClick={() => setExpanded((value) => !value)}
+            aria-label={expanded ? tr('收起子分类') : tr('展开子分类')}
+            aria-expanded={expanded}
+          >
+            {expanded ? '⌄' : '›'}
+          </button>
+        ) : (
+          <span class="tag-tree-toggle empty" aria-hidden="true">·</span>
+        )}
+        {editing ? (
+          <TagEditRow
+            name={node.path}
+            count={node.count}
+            onRename={(to) => onRename(node.path, to)}
+            onDelete={() => onDelete(node.path, node.count)}
+          />
+        ) : (
+          <button
+            class={`nav-item plain tag-nav-item ${active ? 'on' : ''}`}
+            onClick={() => onSelect(node.path)}
+            title={node.path}
+            aria-current={active ? 'true' : undefined}
+          >
+            <span class="nav-label">{node.name}</span>
+            <span class="nav-count">{node.count}</span>
+          </button>
+        )}
+      </div>
+      {hasChildren && expanded && node.children.map((child) => (
+        <TagTreeItem
+          key={child.path}
+          node={child}
+          depth={depth + 1}
+          editing={editing}
+          view={view}
+          onSelect={onSelect}
+          onRename={onRename}
+          onDelete={onDelete}
+        />
+      ))}
+    </>
+  );
+}
+
 function TagEditRow({ name, count, onRename, onDelete }: { name: string; count: number; onRename: (to: string) => void; onDelete: () => void }) {
   const [v, setV] = useState(name);
   useEffect(() => setV(name), [name]);
@@ -467,7 +542,7 @@ function PaperRow({ paper: p, trash, selecting, picked, onPick, onTrash, onResto
         <span>{tr('{n} 条笔记', { n: notes })}</span>
         {p.progress.pages > 0 && <span class="read-pages">{tr('{page} / {pages} 页', { page: p.progress.page, pages: p.progress.pages })}</span>}
         {readingMs > 0 && <span class="read-time">{readingTimeLabel(readingMs)}</span>}
-        {p.tags.map((t) => <span class="tag">{t}</span>)}
+        {p.tags.map((t) => <span class="tag" title={normalizeTagPath(t)}>{tagLeaf(t)}</span>)}
       </div>
     </>
   );
