@@ -433,42 +433,83 @@ function TagTreeItem({ node, depth, editing, view, onSelect, onRename, onDelete 
   onDelete: (path: string, count: number) => void;
 }) {
   const [expanded, setExpanded] = useState(true);
+  const [renaming, setRenaming] = useState(false);
+  const [draft, setDraft] = useState(node.name);
   const hasChildren = node.children.length > 0;
   const active = view.kind === 'tag' && view.tag === node.path;
+  const parentPath = node.path.slice(0, node.path.length - node.name.length);
+
+  useEffect(() => {
+    setDraft(node.name);
+    setRenaming(false);
+  }, [node.path]);
+
+  const commitRename = () => {
+    const next = draft.trim();
+    setRenaming(false);
+    if (next && next !== node.name && !next.includes('/')) onRename(node.path, parentPath + next);
+    else setDraft(node.name);
+  };
 
   return (
     <>
-      <div class="tag-tree-row" style={{ paddingLeft: depth * 14 + 'px' }}>
+      <div class={`tag-tree-row ${active ? 'active' : ''} ${depth === 0 ? 'root' : 'child'}`} style={{ paddingLeft: depth * 12 + 'px' }}>
         {hasChildren ? (
           <button
             type="button"
-            class="tag-tree-toggle"
+            class={`tag-tree-toggle ${expanded ? 'expanded' : 'collapsed'}`}
             onClick={() => setExpanded((value) => !value)}
             aria-label={expanded ? tr('收起子分类') : tr('展开子分类')}
             aria-expanded={expanded}
           >
-            {expanded ? '⌄' : '›'}
+            <span />
           </button>
         ) : (
-          <span class="tag-tree-toggle empty" aria-hidden="true">·</span>
+          <span class="tag-tree-toggle empty" aria-hidden="true" />
         )}
-        {editing ? (
-          <TagEditRow
-            name={node.path}
-            count={node.count}
-            onRename={(to) => onRename(node.path, to)}
-            onDelete={() => onDelete(node.path, node.count)}
-          />
+        {renaming ? (
+          <form class="tag-inline-rename" onSubmit={(e) => { e.preventDefault(); commitRename(); }}>
+            <input
+              value={draft}
+              onInput={(e) => setDraft((e.target as HTMLInputElement).value)}
+              onBlur={commitRename}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') { setDraft(node.name); setRenaming(false); }
+              }}
+              autoFocus
+              aria-label={tr('重命名标签 {name}', { name: node.name })}
+            />
+          </form>
         ) : (
           <button
             class={`nav-item plain tag-nav-item ${active ? 'on' : ''}`}
-            onClick={() => onSelect(node.path)}
+            onClick={() => !editing && onSelect(node.path)}
             title={node.path}
             aria-current={active ? 'true' : undefined}
           >
             <span class="nav-label">{node.name}</span>
             <span class="nav-count">{node.count}</span>
           </button>
+        )}
+        {editing && !renaming && (
+          <div class="tag-row-actions">
+            <button
+              class="icon-btn tiny"
+              onClick={() => { setDraft(node.name); setRenaming(true); }}
+              title={tr('重命名标签 {name}', { name: node.name })}
+              aria-label={tr('重命名标签 {name}', { name: node.name })}
+            >
+              <Icon name="edit" size={11} />
+            </button>
+            <button
+              class="icon-btn tiny tag-delete"
+              onClick={() => onDelete(node.path, node.count)}
+              title={tr('删除标签')}
+              aria-label={tr('删除标签 {name}', { name: node.name })}
+            >
+              <Icon name="close" size={11} />
+            </button>
+          </div>
         )}
       </div>
       {hasChildren && expanded && node.children.map((child) => (
@@ -484,29 +525,6 @@ function TagTreeItem({ node, depth, editing, view, onSelect, onRename, onDelete 
         />
       ))}
     </>
-  );
-}
-
-function TagEditRow({ name, count, onRename, onDelete }: { name: string; count: number; onRename: (to: string) => void; onDelete: () => void }) {
-  const [v, setV] = useState(name);
-  useEffect(() => setV(name), [name]);
-  return (
-    <div class="tag-edit">
-      <input
-        value={v}
-        onInput={(e) => setV((e.target as HTMLInputElement).value)}
-        onBlur={() => v.trim() !== name && onRename(v)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-          if (e.key === 'Escape') setV(name);
-        }}
-        aria-label={tr('重命名标签 {name}', { name })}
-      />
-      <span class="nav-count">{count}</span>
-      <button class="icon-btn tiny" onClick={onDelete} title={tr('删除标签')} aria-label={tr('删除标签 {name}', { name })}>
-        <Icon name="close" size={11} />
-      </button>
-    </div>
   );
 }
 
