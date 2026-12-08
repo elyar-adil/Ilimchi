@@ -239,7 +239,7 @@ export function Library({ store, onOpenSettings }: { store: PaperStore; onOpenSe
         {tagTree.length > 0 && (
           <>
             <div class="nav-title nav-title-row">
-              <span>{tr('分类')}</span>
+              <span>{tr('标签')}</span>
               <button class="icon-btn tiny" onClick={() => setEditingTags((v) => !v)} title={editingTags ? tr('完成') : tr('编辑分类')} aria-label={editingTags ? tr('完成') : tr('编辑分类')}>
                 <Icon name={editingTags ? 'check' : 'edit'} size={12} />
               </button>
@@ -447,8 +447,9 @@ function TagTreeItem({ node, depth, editing, view, onSelect, onRename, onDelete 
   const commitRename = () => {
     const next = draft.trim();
     setRenaming(false);
-    if (next && next !== node.name && !next.includes('/')) onRename(node.path, parentPath + next);
-    else setDraft(node.name);
+    if (!next || next === node.name) { setDraft(node.name); return; }
+    const target = next.includes('/') ? next : parentPath + next;
+    onRename(node.path, target);
   };
 
   return (
