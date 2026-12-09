@@ -13,8 +13,18 @@ const TOOLS: { id: Tool; icon: IconName; label: string }[] = [
   { id: 'eraser', icon: 'eraser', label: tr('橡皮') },
 ];
 
-interface TopProps {
+export interface TabItem {
+  id: string;
   title: string;
+}
+
+interface TopProps {
+  /** 已打开的论文标签页；当前论文由 activeId 标识。 */
+  tabs: TabItem[];
+  activeId: string;
+  onSwitchTab: (id: string) => void;
+  onCloseTab: (id: string) => void;
+  onNewTab: () => void;
   page: number;
   pages: number;
   zoomLabel: string;
@@ -46,8 +56,32 @@ export function TopBar(p: TopProps) {
       <button class="icon-btn" onClick={p.onBack} title={tr('返回论文库')} aria-label={tr('返回论文库')}>
         <Icon name="back" />
       </button>
-      <div class="topbar-title" title={p.title}>{p.title}</div>
-      <div class="grow" />
+      <div class="tabstrip" role="tablist" aria-label={tr('已打开的论文')}>
+        {p.tabs.map((tab) => (
+          <div class={`tab ${tab.id === p.activeId ? 'active' : ''}`} key={tab.id} role="presentation">
+            <button
+              class="tab-main"
+              role="tab"
+              aria-selected={tab.id === p.activeId}
+              title={tab.title}
+              onClick={() => p.onSwitchTab(tab.id)}
+            >
+              {tab.title}
+            </button>
+            <button
+              class="tab-close"
+              title={tr('关闭标签页')}
+              aria-label={tr('关闭标签页')}
+              onClick={() => p.onCloseTab(tab.id)}
+            >
+              <Icon name="close" size={12} />
+            </button>
+          </div>
+        ))}
+        <button class="tab-add" title={tr('新建标签页')} aria-label={tr('新建标签页')} onClick={p.onNewTab}>
+          <Icon name="plus" size={14} />
+        </button>
+      </div>
       {p.pages > 0 && <span class="pager">{p.page} / {p.pages}</span>}
       <button class={`icon-btn ${p.reflow ? 'on' : ''}`} onClick={p.onToggleView} title={p.reflow ? tr('原版') : tr('重排')} aria-label={tr('切换重排视图')} aria-pressed={p.reflow}>
         <Icon name="reflow" />

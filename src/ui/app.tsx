@@ -9,7 +9,8 @@ import { Library } from './library';
 import { Reader } from './reader';
 import { Settings } from './settings';
 import { ConfirmHost } from './confirm';
-import { paperIdFromHash, useHash, navigate } from './nav';
+import { navigate, paperHash, paperIdFromHash, useHash } from './nav';
+import { closeTab, loadTabs, openTab, saveTabs } from '../core/tabs';
 
 type Boot = { kind: 'loading' } | { kind: 'login' } | { kind: 'locked'; config: Config } | { kind: 'ready' };
 
@@ -19,6 +20,8 @@ export function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [tabs, setTabs] = useState<string[]>(loadTabs);
+  const [storeTick, setStoreTick] = useState(0);
   const hash = useHash();
   const [, setLanguageVersion] = useState(0);
 
@@ -32,6 +35,33 @@ export function App() {
   }, []);
 
   useEffect(() => subscribeLanguage(() => setLanguageVersion((v) => v + 1)), []);
+
+  // store 中的标题等信息会异步补全，标签页需要跟着刷新。
+  useEffect(() => {
+    if (!store) return;
+    return store.subscribe(() => setStoreTick((v) => v + 1));
+  }, [store]);
+
+  // 从论文库点开、或直接访问 #/p/<id> 时，把论文加入标签页。
+  useEffect(() => {
+    const id = paperIdFromHash(hash);
+    if (id && store?.get(id)) setTabs((prev) => openTab(prev, id));
+  }, [hash, store]);
+
+  useEffect(() => saveTabs(tabs), [tabs]);
+
+  // 论文被移入回收站或清除后，对应标签页不再可用。
+  useEffect(() => {
+    if (!store) return;
+    const valid = tabs.filter((id) => {
+      const d = store.get(id);
+      return !!d && !d.deletedAt;
+    });
+    if (valid.length === tabs.length) return;
+    setTabs(valid);
+    const active = paperIdFromHash(hash);
+    if (active && !valid.includes(active)) navigate('');
+  }, [store, storeTick, tabs, hash]);
 
   const enter = async (s: Session) => {
     const st = await startSession(s);
@@ -62,6 +92,8 @@ export function App() {
     setStore(null);
     setSession(null);
     setShowSettings(false);
+    setTabs([]);
+    saveTabs([]);
     setBoot({ kind: 'login' });
     navigate('');
   };
@@ -80,10 +112,29 @@ export function App() {
   if (!store || !session) return null;
 
   const paperId = paperIdFromHash(hash);
+  const activeId = paperId && store.get(paperId) ? paperId : null;
+
+  const switchTab = (id: string) => navigate(paperHash(id));
+  const closeOneTab = (id: string) => {
+    const next = closeTab(tabs, id, activeId);
+    setTabs(next.tabs);
+    if (next.active !== activeId) navigate(next.active ? paperHash(next.active) : '');
+  };
+  const openLibrary = () => navigate('');
+
   return (
     <>
-      {paperId && store.get(paperId) ? (
-        <Reader key={paperId} store={store} paperId={paperId} onOpenSettings={() => setShowSettings(true)} />
+      {activeId ? (
+        <Reader
+          key={activeId}
+          store={store}
+          paperId={activeId}
+          tabs={tabs}
+          onSwitchTab={switchTab}
+          onCloseTab={closeOneTab}
+          onNewTab={openLibrary}
+          onOpenSettings={() => setShowSettings(true)}
+        />
       ) : (
         <Library store={store} onOpenSettings={() => setShowSettings(true)} />
       )}

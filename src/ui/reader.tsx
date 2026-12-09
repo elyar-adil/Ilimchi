@@ -19,13 +19,13 @@ import type { Annotation, AnnotationDecoration, HighlightColor, InkColor, InkSha
 import { HIGHLIGHT_COLORS, MARKER_COLORS, PEN_COLORS } from '../core/types';
 import { openPdf, type PDFDoc } from '../pdf/engine';
 import { rawOffsetAtPoint, rawText, readableSlice, rectsForOffsets, selectionToPending, type PendingSelection } from '../pdf/text';
-import { navigate, useStoreRerender } from './nav';
+import { useStoreRerender } from './nav';
 import { restoreSnapshot, snapshotOf, type Snapshot } from '../core/undo';
 import { sourceLabel } from './shared';
 import { EditableText, TagEditor } from './fields';
 import { TEXT_SIDE_PX, type HlPatch } from './pdfpage';
 import { PdfPage, type DraftText } from './pdfpage';
-import { TopBar, FloatingTools, type Tool } from './toolbar';
+import { TopBar, FloatingTools, type TabItem, type Tool } from './toolbar';
 import { Reflow, type ReflowSelection } from './reflow';
 import { HtmlReflow } from './htmlreflow';
 import { ArxivHtmlBlocked, arxivIdOf, loadArxivHtml, type ArxivHtml } from '../core/arxivhtml';
@@ -92,6 +92,11 @@ function escapeNoteText(value: string): string {
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 4;
 const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+
+/** 切换标签页时保留每篇论文各自的视图状态（缩放、侧栏、工具）。 */
+type ViewState = { zoom: number; showSide: boolean; showPaperNotes: boolean; tool: Tool };
+const viewStates = new Map<string, ViewState>();
+const defaultView = (): ViewState => ({ zoom: 1, showSide: false, showPaperNotes: false, tool: 'select' });
 
 interface Loaded {
   pdf: PDFDoc;
@@ -182,24 +187,33 @@ function touchSelectionToPending(selection: TouchTextSelection): PendingSelectio
   };
 }
 
-export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; paperId: string; onOpenSettings: () => void }) {
+export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab, onOpenSettings }: {
+  store: PaperStore;
+  paperId: string;
+  tabs: string[];
+  onSwitchTab: (id: string) => void;
+  onCloseTab: (id: string) => void;
+  onNewTab: () => void;
+  onOpenSettings: () => void;
+}) {
   useStoreRerender(store);
   const doc = store.get(paperId) as PaperDoc;
   const docRef = useRef(doc);
   docRef.current = doc;
   const prefs = usePrefs();
+  const initialView = viewStates.get(paperId) ?? defaultView();
 
   const [load, setLoad] = useState<LoadState>({ kind: 'loading' });
   const [reloadKey, setReloadKey] = useState(0);
   /** 相对“适宽”的缩放倍数；1 = 适宽 */
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useState(initialView.zoom);
   const zoomRef = useRef(1);
   zoomRef.current = zoom;
   /** 缩放提交后要还原的锚点：纵向按文档比例，横向按相对页面中心的偏移（已按新倍数换算） */
   const zoomAnchor = useRef<{ ratio: number; y: number; ax: number; dx: number } | null>(null);
   const [width, setWidth] = useState(800);
-  const [showSide, setShowSide] = useState(false);
-  const [showPaperNotes, setShowPaperNotes] = useState(false);
+  const [showSide, setShowSide] = useState(initialView.showSide);
+  const [showPaperNotes, setShowPaperNotes] = useState(initialView.showPaperNotes);
   const [screenshotMode, setScreenshotMode] = useState(false);
   const [screenshotRect, setScreenshotRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const screenshotModeRef = useRef(false);
@@ -241,11 +255,14 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
   const [arxivHtmlBlocked, setArxivHtmlBlocked] = useState(false);
   const htmlTried = useRef<string | null>(null);
   const [noteDraft, setNoteDraft] = useState<string | null>(null);
-  const [tool, setTool] = useState<Tool>('select');
+  const [tool, setTool] = useState<Tool>(initialView.tool);
   const [focus, setFocus] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(() => localStorage.getItem('paper-reader.toolsHidden') !== '1');
   const toolRef = useRef(tool);
   toolRef.current = tool;
+  const viewRef = useRef(initialView);
+  viewRef.current = { zoom, showSide, showPaperNotes, tool };
+  useEffect(() => () => { viewStates.set(paperId, viewRef.current); }, [paperId]);
   const [draft, setDraft] = useState<DraftText | null>(null);
   // 撤销 / 重做：只记录用户对标注的修改，快照包含墓碑
   const undoStack = useRef<Snapshot[]>([]);
@@ -256,6 +273,8 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
   const scrollRef = useRef<HTMLDivElement>(null);
   const restoredRef = useRef(false);
   const progressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingProgress = useRef<{ page: number; offset: number; pages: number } | null>(null);
+  const flushProgressRef = useRef<() => void>(() => {});
   const relocating = useRef(new Set<string>());
 
   // 打开时单独记录时间，不依赖翻页进度；刚打开但尚未滚动的论文也排在最前。
@@ -965,7 +984,23 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
     }
   }, [load.kind, layout]);
 
-  // ---------- 翻页进度（防抖写入） ----------
+  // ---------- 翻页进度（防抖写入；切换标签页时立即落盘） ----------
+  const scheduleProgress = (page: number, offset: number, pages: number) => {
+    const value = { page, offset: round3(offset), pages };
+    pendingProgress.current = value;
+    if (progressTimer.current) clearTimeout(progressTimer.current);
+    progressTimer.current = setTimeout(() => {
+      pendingProgress.current = null;
+      void store.mutate(paperId, (d) => setProgress(d, value), { lowPriority: true });
+    }, 1500);
+    flushProgressRef.current = () => {
+      if (progressTimer.current) clearTimeout(progressTimer.current);
+      progressTimer.current = null;
+      const pending = pendingProgress.current;
+      pendingProgress.current = null;
+      if (pending) void store.mutate(paperId, (d) => setProgress(d, pending), { lowPriority: true });
+    };
+  };
   const onScroll = () => {
     const el = scrollRef.current;
     if (!el || load.kind !== 'ready') return;
@@ -974,25 +1009,14 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
     while (idx + 1 < layout.tops.length && layout.tops[idx + 1] <= y) idx++;
     const offset = Math.min(1, Math.max(0, (y - layout.tops[idx]) / (layout.heights[idx] || 1)));
     setCurrentPage(idx + 1);
-    if (progressTimer.current) clearTimeout(progressTimer.current);
-    progressTimer.current = setTimeout(() => {
-      void store.mutate(paperId, (d) => setProgress(d, { page: idx + 1, pages: layout.tops.length, offset: round3(offset) }), { lowPriority: true });
-    }, 1500);
+    scheduleProgress(idx + 1, offset, layout.tops.length);
   };
-  useEffect(
-    () => () => {
-      if (progressTimer.current) clearTimeout(progressTimer.current);
-    },
-    [],
-  );
+  useEffect(() => () => flushProgressRef.current(), []);
 
   // 重排视图中的阅读位置：同样写入进度（页 + 页内位置），切回原版时可以接着读
   const onReflowPage = (page: number, offset: number) => {
     setCurrentPage(page);
-    if (progressTimer.current) clearTimeout(progressTimer.current);
-    progressTimer.current = setTimeout(() => {
-      void store.mutate(paperId, (d) => setProgress(d, { page, pages: docRef.current.progress.pages || page, offset: round3(offset) }), { lowPriority: true });
-    }, 1500);
+    scheduleProgress(page, offset, docRef.current.progress.pages || page);
   };
 
   const onReflowSelect = (sel: ReflowSelection | null) => {
@@ -1508,7 +1532,10 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
   const shapes = liveShapes(doc).sort((a, b) => a.page - b.page || a.createdAt - b.createdAt);
   const loaded = load.kind === 'ready' ? load.loaded : null;
   const pageCount = loaded?.pdf.numPages ?? doc.progress.pages;
-
+  const tabItems: TabItem[] = tabs.map((id) => {
+    const d = id === paperId ? doc : store.get(id);
+    return { id, title: d ? displayTitle(d) : id };
+  });
 
   return (
     <div class="reader" data-tool={tool} data-focus={focus ? 'true' : undefined} data-screenshot={screenshotMode ? 'true' : undefined}>
@@ -1518,11 +1545,15 @@ export function Reader({ store, paperId, onOpenSettings }: { store: PaperStore; 
         </button>
       )}
       {!focus && <TopBar
-        title={displayTitle(doc)}
+        tabs={tabItems}
+        activeId={paperId}
+        onSwitchTab={onSwitchTab}
+        onCloseTab={onCloseTab}
+        onNewTab={onNewTab}
         page={currentPage}
         pages={pageCount}
         zoomLabel={reflow ? `${prefs.reflowFont}` : zoom === 1 ? tr('适宽') : `${Math.round(zoom * 100)}%`}
-        onBack={() => navigate('')}
+        onBack={onNewTab}
         onZoomIn={() => (reflow ? setPrefs({ reflowFont: Math.min(30, prefs.reflowFont + 1) }) : zoomCenter(zoomRef.current * 1.25))}
         onZoomOut={() => (reflow ? setPrefs({ reflowFont: Math.max(12, prefs.reflowFont - 1) }) : zoomCenter(zoomRef.current / 1.25))}
         onFit={() => (reflow ? setPrefs({ reflowFont: 18 }) : zoomCenter(1))}
