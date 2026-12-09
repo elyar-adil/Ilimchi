@@ -190,7 +190,7 @@ function touchSelectionToPending(selection: TouchTextSelection): PendingSelectio
 export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab, onReorderTabs, onOpenSettings }: {
   store: PaperStore;
   paperId: string;
-  tabs: string[];
+  tabs: TabItem[];
   onSwitchTab: (id: string) => void;
   onCloseTab: (id: string) => void;
   onNewTab: () => void;
@@ -1536,10 +1536,6 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
   const shapes = liveShapes(doc).sort((a, b) => a.page - b.page || a.createdAt - b.createdAt);
   const loaded = load.kind === 'ready' ? load.loaded : null;
   const pageCount = loaded?.pdf.numPages ?? doc.progress.pages;
-  const tabItems: TabItem[] = tabs.map((id) => {
-    const d = id === paperId ? doc : store.get(id);
-    return { id, title: d ? displayTitle(d) : id };
-  });
 
   return (
     <div class="reader" data-tool={tool} data-focus={focus ? 'true' : undefined} data-screenshot={screenshotMode ? 'true' : undefined}>
@@ -1549,7 +1545,7 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
         </button>
       )}
       {!focus && <TopBar
-        tabs={tabItems}
+        tabs={tabs}
         activeId={paperId}
         onSwitchTab={onSwitchTab}
         onCloseTab={onCloseTab}

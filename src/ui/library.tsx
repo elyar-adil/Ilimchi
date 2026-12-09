@@ -9,6 +9,7 @@ import type { PaperStore } from '../core/store';
 import type { PaperDoc } from '../core/types';
 import { navigate, paperHash, useStoreRerender, useSyncStatus } from './nav';
 import { SyncBadge } from './shared';
+import { TabStrip, type TabItem } from './toolbar';
 import { Icon, type IconName } from './icons';
 import { askConfirm } from './confirm';
 import { buildTagTree, isTagInBranch, normalizeTagPath, removeTagBranch, renameTagBranch, tagLeaf, type TagNode } from '../core/tags';
@@ -37,7 +38,15 @@ function readingTimeLabel(ms: number): string {
     : tr('阅读 {n} 分钟', { n: minutes });
 }
 
-export function Library({ store, onOpenSettings }: { store: PaperStore; onOpenSettings: () => void }) {
+export function Library({ store, onOpenSettings, tabs = [], onSwitchTab, onCloseTab, onReorderTabs }: {
+  store: PaperStore;
+  onOpenSettings: () => void;
+  /** 已打开的论文标签页：在论文库里也能直接切回阅读 */
+  tabs?: TabItem[];
+  onSwitchTab?: (id: string) => void;
+  onCloseTab?: (id: string) => void;
+  onReorderTabs?: (ids: string[]) => void;
+}) {
   useStoreRerender(store);
   const status = useSyncStatus(store);
   const [view, setView] = useState<View>({ kind: 'all' });
@@ -274,7 +283,17 @@ export function Library({ store, onOpenSettings }: { store: PaperStore; onOpenSe
       <main class="main">
         <header class="main-head">
           <h1>{heading}</h1>
-          <div class="grow" />
+          {tabs.length > 0 && onSwitchTab && onCloseTab && onReorderTabs ? (
+            <TabStrip
+              tabs={tabs}
+              activeId={null}
+              onSwitchTab={onSwitchTab}
+              onCloseTab={onCloseTab}
+              onReorderTabs={onReorderTabs}
+            />
+          ) : (
+            <div class="grow" />
+          )}
           <label class="search">
             <Icon name="search" size={14} />
             <input type="search" placeholder={tr('搜索')} value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} aria-label={tr('搜索论文')} />

@@ -53,8 +53,20 @@ interface TopProps {
   ai?: ComponentChildren;
 }
 
-/** 顶部一行：返回、标签页、缩放、侧栏、设置。 */
-export function TopBar(p: TopProps) {
+interface StripProps {
+  tabs: TabItem[];
+  /** 当前论文；在论文库里没有激活标签时为 null */
+  activeId: string | null;
+  onSwitchTab: (id: string) => void;
+  onCloseTab: (id: string) => void;
+  /** 拖动排序后回传新的标签顺序 */
+  onReorderTabs: (ids: string[]) => void;
+  /** 提供时在末尾显示「新建标签页」按钮 */
+  onNewTab?: () => void;
+}
+
+/** 标签条：切换、关闭、拖动排序。阅读器顶栏与论文库顶栏共用。 */
+export function TabStrip(p: StripProps) {
   const stripRef = useRef<HTMLDivElement>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const dragRef = useRef<{ id: string; startX: number; active: boolean } | null>(null);
@@ -117,47 +129,63 @@ export function TopBar(p: TopProps) {
   }, []);
 
   return (
+    <div class="tabstrip" role="tablist" aria-label={tr('已打开的论文')} ref={stripRef}>
+      {p.tabs.map((tab) => (
+        <div
+          class={`tab ${tab.id === p.activeId ? 'active' : ''} ${dragId === tab.id ? 'dragging' : ''}`}
+          key={tab.id}
+          role="presentation"
+        >
+          <button
+            class="tab-main"
+            role="tab"
+            aria-selected={tab.id === p.activeId}
+            title={tab.title}
+            onPointerDown={(e) => beginDrag(e, tab.id)}
+            onClick={() => {
+              if (suppressClick.current) {
+                suppressClick.current = false;
+                return;
+              }
+              p.onSwitchTab(tab.id);
+            }}
+          >
+            {tab.title}
+          </button>
+          <button
+            class="tab-close icon-btn tiny"
+            title={tr('关闭标签页')}
+            aria-label={tr('关闭标签页')}
+            onClick={() => p.onCloseTab(tab.id)}
+          >
+            <Icon name="close" size={12} />
+          </button>
+        </div>
+      ))}
+      {p.onNewTab && (
+        <button class="icon-btn tab-add" title={tr('新建标签页')} aria-label={tr('新建标签页')} onClick={p.onNewTab}>
+          <Icon name="plus" size={14} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** 顶部一行：返回、标签页、缩放、侧栏、设置。 */
+export function TopBar(p: TopProps) {
+  return (
     <header class="topbar">
       <button class="icon-btn" onClick={p.onBack} title={tr('返回论文库')} aria-label={tr('返回论文库')}>
         <Icon name="back" />
       </button>
-      <div class="tabstrip" role="tablist" aria-label={tr('已打开的论文')} ref={stripRef}>
-        {p.tabs.map((tab) => (
-          <div
-            class={`tab ${tab.id === p.activeId ? 'active' : ''} ${dragId === tab.id ? 'dragging' : ''}`}
-            key={tab.id}
-            role="presentation"
-          >
-            <button
-              class="tab-main"
-              role="tab"
-              aria-selected={tab.id === p.activeId}
-              title={tab.title}
-              onPointerDown={(e) => beginDrag(e, tab.id)}
-              onClick={() => {
-                if (suppressClick.current) {
-                  suppressClick.current = false;
-                  return;
-                }
-                p.onSwitchTab(tab.id);
-              }}
-            >
-              {tab.title}
-            </button>
-            <button
-              class="tab-close icon-btn tiny"
-              title={tr('关闭标签页')}
-              aria-label={tr('关闭标签页')}
-              onClick={() => p.onCloseTab(tab.id)}
-            >
-              <Icon name="close" size={12} />
-            </button>
-          </div>
-        ))}
-        <button class="icon-btn tab-add" title={tr('新建标签页')} aria-label={tr('新建标签页')} onClick={p.onNewTab}>
-          <Icon name="plus" size={14} />
-        </button>
-      </div>
+      <TabStrip
+        tabs={p.tabs}
+        activeId={p.activeId}
+        onSwitchTab={p.onSwitchTab}
+        onCloseTab={p.onCloseTab}
+        onReorderTabs={p.onReorderTabs}
+        onNewTab={p.onNewTab}
+      />
       {p.pages > 0 && <span class="pager">{p.page} / {p.pages}</span>}
       <button class={`icon-btn ${p.reflow ? 'on' : ''}`} onClick={p.onToggleView} title={p.reflow ? tr('原版') : tr('重排')} aria-label={tr('切换重排视图')} aria-pressed={p.reflow}>
         <Icon name="reflow" />

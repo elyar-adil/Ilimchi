@@ -12,6 +12,8 @@ import { Settings } from './settings';
 import { ConfirmHost } from './confirm';
 import { navigate, paperHash, paperIdFromHash, useHash } from './nav';
 import { closeTab, loadTabs, openTab, saveTabs } from '../core/tabs';
+import { displayTitle } from '../core/model';
+import type { TabItem } from './toolbar';
 
 type Boot = { kind: 'loading' } | { kind: 'login' } | { kind: 'locked'; config: Config } | { kind: 'ready' };
 
@@ -154,6 +156,10 @@ export function App() {
   };
   const openLibrary = () => navigate('');
   const reorderTabs = (ids: string[]) => setTabs(ids);
+  const tabItems: TabItem[] = tabs.map((id) => {
+    const d = store.get(id);
+    return { id, title: d ? displayTitle(d) : id };
+  });
 
   return (
     <>
@@ -163,7 +169,7 @@ export function App() {
             key={activeId}
             store={store}
             paperId={activeId}
-            tabs={tabs}
+            tabs={tabItems}
             onSwitchTab={switchTab}
             onCloseTab={closeOneTab}
             onNewTab={openLibrary}
@@ -173,7 +179,14 @@ export function App() {
         </Boundary>
       ) : (
         <Boundary key="library" onReset={() => setStoreTick((v) => v + 1)}>
-          <Library store={store} onOpenSettings={() => setShowSettings(true)} />
+          <Library
+            store={store}
+            onOpenSettings={() => setShowSettings(true)}
+            tabs={tabItems}
+            onSwitchTab={switchTab}
+            onCloseTab={closeOneTab}
+            onReorderTabs={reorderTabs}
+          />
         </Boundary>
       )}
       <ConfirmHost />

@@ -666,6 +666,8 @@ a.row-main:hover .row-title { color: var(--pencil); }
 .tab:hover .tab-close, .tab.active .tab-close, .tab-close:focus-visible { opacity: 1; }
 .tab-close:hover:not(:disabled) { background: transparent; color: var(--red-pencil); filter: none; }
 .tab-add { flex: none; width: 28px; height: 28px; color: var(--ink-3); }
+/* 论文库里的标签条：与左侧标题之间用发丝线分开，标签过多时横向滚动 */
+.main-head .tabstrip { margin-left: 4px; padding-left: 12px; box-shadow: inset 1px 0 0 var(--rule); }
 .pager { margin-right: 4px; padding: 2px 10px; border-radius: 999px; background: var(--wash); font-size: 12px; line-height: 16px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 /* 缩放：与其他工具栏按钮同一种样式，不加边框 */
 .topbar .segmented { padding: 2px; gap: 0; background: var(--wash); border-radius: 999px; margin: 0 4px; }
