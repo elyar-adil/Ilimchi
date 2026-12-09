@@ -1,5 +1,7 @@
 import { tr } from '../core/i18n';
 import type { ComponentChildren } from 'preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { moveTab } from '../core/tabs';
 import { Icon, type IconName } from './icons';
 import { INK_HEX, type InkColor } from '../core/types';
 
@@ -25,6 +27,8 @@ interface TopProps {
   onSwitchTab: (id: string) => void;
   onCloseTab: (id: string) => void;
   onNewTab: () => void;
+  /** 拖动排序后回传新的标签顺序 */
+  onReorderTabs: (ids: string[]) => void;
   page: number;
   pages: number;
   zoomLabel: string;
@@ -49,27 +53,99 @@ interface TopProps {
   ai?: ComponentChildren;
 }
 
-/** 顶部一行：返回、标题、缩放、侧栏、设置。 */
+/** 顶部一行：返回、标签页、缩放、侧栏、设置。 */
 export function TopBar(p: TopProps) {
+  const stripRef = useRef<HTMLDivElement>(null);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const dragRef = useRef<{ id: string; startX: number; active: boolean } | null>(null);
+  const suppressClick = useRef(false);
+  const tabsRef = useRef(p.tabs);
+  tabsRef.current = p.tabs;
+  const reorderRef = useRef(p.onReorderTabs);
+  reorderRef.current = p.onReorderTabs;
+
+  const beginDrag = (e: PointerEvent, id: string) => {
+    suppressClick.current = false;
+    // 触屏保留横向滚动，只有鼠标与笔可以拖动排序
+    if (e.pointerType === 'touch' || e.button !== 0) return;
+    dragRef.current = { id, startX: e.clientX, active: false };
+  };
+
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const d = dragRef.current;
+      if (!d) return;
+      if (!d.active) {
+        if (Math.abs(e.clientX - d.startX) < 5) return;
+        d.active = true;
+        setDragId(d.id);
+      }
+      const strip = stripRef.current;
+      if (!strip) return;
+      const box = strip.getBoundingClientRect();
+      if (e.clientX < box.left + 24) strip.scrollLeft -= 16;
+      else if (e.clientX > box.right - 24) strip.scrollLeft += 16;
+      const nodes = [...strip.querySelectorAll<HTMLElement>('.tab')];
+      if (nodes.length === 0) return;
+      let to = nodes.length - 1;
+      for (let i = 0; i < nodes.length; i++) {
+        const r = nodes[i].getBoundingClientRect();
+        if (e.clientX < r.left + r.width / 2) {
+          to = i;
+          break;
+        }
+      }
+      const ids = tabsRef.current.map((t) => t.id);
+      const next = moveTab(ids, d.id, to);
+      if (next !== ids) reorderRef.current(next);
+    };
+    const onUp = () => {
+      const d = dragRef.current;
+      dragRef.current = null;
+      if (!d) return;
+      if (d.active) suppressClick.current = true;
+      setDragId(null);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, []);
+
   return (
     <header class="topbar">
       <button class="icon-btn" onClick={p.onBack} title={tr('返回论文库')} aria-label={tr('返回论文库')}>
         <Icon name="back" />
       </button>
-      <div class="tabstrip" role="tablist" aria-label={tr('已打开的论文')}>
+      <div class="tabstrip" role="tablist" aria-label={tr('已打开的论文')} ref={stripRef}>
         {p.tabs.map((tab) => (
-          <div class={`tab ${tab.id === p.activeId ? 'active' : ''}`} key={tab.id} role="presentation">
+          <div
+            class={`tab ${tab.id === p.activeId ? 'active' : ''} ${dragId === tab.id ? 'dragging' : ''}`}
+            key={tab.id}
+            role="presentation"
+          >
             <button
               class="tab-main"
               role="tab"
               aria-selected={tab.id === p.activeId}
               title={tab.title}
-              onClick={() => p.onSwitchTab(tab.id)}
+              onPointerDown={(e) => beginDrag(e, tab.id)}
+              onClick={() => {
+                if (suppressClick.current) {
+                  suppressClick.current = false;
+                  return;
+                }
+                p.onSwitchTab(tab.id);
+              }}
             >
               {tab.title}
             </button>
             <button
-              class="tab-close"
+              class="tab-close icon-btn tiny"
               title={tr('关闭标签页')}
               aria-label={tr('关闭标签页')}
               onClick={() => p.onCloseTab(tab.id)}
@@ -78,7 +154,7 @@ export function TopBar(p: TopProps) {
             </button>
           </div>
         ))}
-        <button class="tab-add" title={tr('新建标签页')} aria-label={tr('新建标签页')} onClick={p.onNewTab}>
+        <button class="icon-btn tab-add" title={tr('新建标签页')} aria-label={tr('新建标签页')} onClick={p.onNewTab}>
           <Icon name="plus" size={14} />
         </button>
       </div>

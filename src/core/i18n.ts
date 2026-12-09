@@ -330,6 +330,7 @@ const EN: Record<string, string> = {
   "跳到第 {page} 页": "Go to page {page}",
   "输入文字": "Enter text",
   "返回论文库": "Back to library",
+  "这个页面出错了": "Something went wrong on this page",
   "已打开的论文": "Open papers",
   "关闭标签页": "Close tab",
   "新建标签页": "New tab",

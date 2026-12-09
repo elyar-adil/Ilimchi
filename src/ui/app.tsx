@@ -1,4 +1,5 @@
 import { subscribeLanguage, tr } from '../core/i18n';
+import { Component, type ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { restore, signOut, unlock, type Config, type Session } from '../core/auth';
 import { endSession, idb, startSession, vault } from '../core/services';
@@ -13,6 +14,37 @@ import { navigate, paperHash, paperIdFromHash, useHash } from './nav';
 import { closeTab, loadTabs, openTab, saveTabs } from '../core/tabs';
 
 type Boot = { kind: 'loading' } | { kind: 'login' } | { kind: 'locked'; config: Config } | { kind: 'ready' };
+
+/** 阅读页出错时不要整页白屏：给出原因并允许回到论文库。 */
+class Boundary extends Component<{ children: ComponentChildren; onReset: () => void }, { error: Error | null }> {
+  override state = { error: null as Error | null };
+
+  override componentDidCatch(error: Error) {
+    console.error(error);
+    this.setState({ error });
+  }
+
+  override render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div class="center">
+        <div class="crash">
+          <p>{tr('这个页面出错了')}</p>
+          <p class="muted small">{String(this.state.error.message || this.state.error)}</p>
+          <button
+            class="ghost"
+            onClick={() => {
+              this.setState({ error: null });
+              this.props.onReset();
+            }}
+          >
+            {tr('返回论文库')}
+          </button>
+        </div>
+      </div>
+    );
+  }
+}
 
 export function App() {
   const [boot, setBoot] = useState<Boot>({ kind: 'loading' });
@@ -121,22 +153,28 @@ export function App() {
     if (next.active !== activeId) navigate(next.active ? paperHash(next.active) : '');
   };
   const openLibrary = () => navigate('');
+  const reorderTabs = (ids: string[]) => setTabs(ids);
 
   return (
     <>
       {activeId ? (
-        <Reader
-          key={activeId}
-          store={store}
-          paperId={activeId}
-          tabs={tabs}
-          onSwitchTab={switchTab}
-          onCloseTab={closeOneTab}
-          onNewTab={openLibrary}
-          onOpenSettings={() => setShowSettings(true)}
-        />
+        <Boundary key={activeId} onReset={openLibrary}>
+          <Reader
+            key={activeId}
+            store={store}
+            paperId={activeId}
+            tabs={tabs}
+            onSwitchTab={switchTab}
+            onCloseTab={closeOneTab}
+            onNewTab={openLibrary}
+            onReorderTabs={reorderTabs}
+            onOpenSettings={() => setShowSettings(true)}
+          />
+        </Boundary>
       ) : (
-        <Library store={store} onOpenSettings={() => setShowSettings(true)} />
+        <Boundary key="library" onReset={() => setStoreTick((v) => v + 1)}>
+          <Library store={store} onOpenSettings={() => setShowSettings(true)} />
+        </Boundary>
       )}
       <ConfirmHost />
       {showSettings && (

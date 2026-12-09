@@ -39,3 +39,15 @@ export function closeTab(tabs: string[], id: string, active: string | null): Tab
   const fallback = next[idx] ?? next[idx - 1] ?? null;
   return { tabs: next, active: fallback };
 }
+
+/** 拖动排序：把 id 移到第 to 个位置；位置不变时返回原数组。 */
+export function moveTab(tabs: string[], id: string, to: number): string[] {
+  const from = tabs.indexOf(id);
+  if (from < 0) return tabs;
+  const target = Math.max(0, Math.min(tabs.length - 1, to));
+  if (from === target) return tabs;
+  const next = [...tabs];
+  next.splice(from, 1);
+  next.splice(target, 0, id);
+  return next;
+}

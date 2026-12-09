@@ -236,6 +236,8 @@ input[type="radio"] { height: auto; box-shadow: none; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .stack { display: flex; flex-direction: column; gap: 16px; }
 .center { display: grid; place-items: center; height: 100%; }
+.crash { display: grid; gap: 8px; justify-items: center; text-align: center; padding: 24px; }
+.crash p:first-child { font-family: var(--serif); font-size: 18px; line-height: 24px; }
 
 .icon-btn {
   width: 32px;
@@ -608,13 +610,13 @@ a.row-main:hover .row-title { color: var(--pencil); }
   backdrop-filter: saturate(1.6) blur(14px);
   box-shadow: inset 0 -1px 0 var(--rule);
 }
-/* 标题栏中部留给标签页：横向可滚动，不换行 */
+/* 标题栏中部留给标签页：沿用工具栏的控件尺寸与发丝线，不加彩色标记 */
 .tabstrip {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   height: 100%;
   overflow-x: auto;
   overflow-y: hidden;
@@ -622,17 +624,18 @@ a.row-main:hover .row-title { color: var(--pencil); }
 }
 .tabstrip::-webkit-scrollbar { display: none; }
 .tab {
-  flex: 0 1 200px;
-  min-width: 72px;
-  max-width: 220px;
+  flex: 0 1 184px;
+  min-width: 64px;
+  max-width: 200px;
   height: 32px;
   display: flex;
   align-items: center;
-  border-radius: 6px;
+  border-radius: var(--r);
   color: var(--ink-3);
 }
-.tab:hover { background: var(--wash); color: var(--ink-2); filter: none; }
-.tab.active { background: var(--wash); color: var(--ink); box-shadow: inset 0 -2px 0 var(--pencil); }
+.tab:hover { background: var(--wash); color: var(--ink-2); }
+.tab.active { background: var(--wash-2); color: var(--ink); }
+.tab.dragging { opacity: 0.45; }
 .tab-main {
   flex: 1;
   min-width: 0;
@@ -644,41 +647,25 @@ a.row-main:hover .row-title { color: var(--pencil); }
   font-family: var(--serif);
   font-size: 13px;
   line-height: 30px;
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: -0.003em;
   text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: pan-y;
 }
 .tab-main:hover { filter: none; }
-.tab-close {
-  flex: none;
-  width: 22px;
-  height: 22px;
-  margin-right: 4px;
-  padding: 0;
-  display: grid;
-  place-items: center;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ink-3);
-  line-height: 1;
-}
-.tab-close:hover:not(:disabled) { background: color-mix(in srgb, var(--red-pencil) 12%, transparent); color: var(--red-pencil); filter: none; }
-.tab-add {
-  flex: none;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  display: grid;
-  place-items: center;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink-3);
-  line-height: 1;
-}
-.tab-add:hover:not(:disabled) { background: var(--wash); color: var(--pencil); filter: none; }
+.tab.active .tab-main { font-weight: 600; }
+.tab.dragging .tab-main { cursor: grabbing; }
+/* 关闭按钮平时隐去，悬停或当前标签才出现，避免顶栏过于拥挤 */
+.tab-close { flex: none; margin-right: 4px; color: var(--ink-3); opacity: 0; }
+.tab:hover .tab-close, .tab.active .tab-close, .tab-close:focus-visible { opacity: 1; }
+.tab-close:hover:not(:disabled) { background: transparent; color: var(--red-pencil); filter: none; }
+.tab-add { flex: none; width: 28px; height: 28px; color: var(--ink-3); }
 .pager { margin-right: 4px; padding: 2px 10px; border-radius: 999px; background: var(--wash); font-size: 12px; line-height: 16px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 /* 缩放：与其他工具栏按钮同一种样式，不加边框 */
 .topbar .segmented { padding: 2px; gap: 0; background: var(--wash); border-radius: 999px; margin: 0 4px; }

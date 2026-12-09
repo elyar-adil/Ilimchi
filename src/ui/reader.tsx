@@ -187,13 +187,14 @@ function touchSelectionToPending(selection: TouchTextSelection): PendingSelectio
   };
 }
 
-export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab, onOpenSettings }: {
+export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab, onReorderTabs, onOpenSettings }: {
   store: PaperStore;
   paperId: string;
   tabs: string[];
   onSwitchTab: (id: string) => void;
   onCloseTab: (id: string) => void;
   onNewTab: () => void;
+  onReorderTabs: (ids: string[]) => void;
   onOpenSettings: () => void;
 }) {
   useStoreRerender(store);
@@ -987,18 +988,21 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
   // ---------- 翻页进度（防抖写入；切换标签页时立即落盘） ----------
   const scheduleProgress = (page: number, offset: number, pages: number) => {
     const value = { page, offset: round3(offset), pages };
+    const write = (v: { page: number; offset: number; pages: number }) => {
+      void store.mutate(paperId, (d) => setProgress(d, v), { lowPriority: true }).catch(() => undefined);
+    };
     pendingProgress.current = value;
     if (progressTimer.current) clearTimeout(progressTimer.current);
     progressTimer.current = setTimeout(() => {
       pendingProgress.current = null;
-      void store.mutate(paperId, (d) => setProgress(d, value), { lowPriority: true });
+      write(value);
     }, 1500);
     flushProgressRef.current = () => {
       if (progressTimer.current) clearTimeout(progressTimer.current);
       progressTimer.current = null;
       const pending = pendingProgress.current;
       pendingProgress.current = null;
-      if (pending) void store.mutate(paperId, (d) => setProgress(d, pending), { lowPriority: true });
+      if (pending) write(pending);
     };
   };
   const onScroll = () => {
@@ -1550,6 +1554,7 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
         onSwitchTab={onSwitchTab}
         onCloseTab={onCloseTab}
         onNewTab={onNewTab}
+        onReorderTabs={onReorderTabs}
         page={currentPage}
         pages={pageCount}
         zoomLabel={reflow ? `${prefs.reflowFont}` : zoom === 1 ? tr('适宽') : `${Math.round(zoom * 100)}%`}
