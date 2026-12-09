@@ -166,11 +166,14 @@ function makeTouchSelection(layer: HTMLElement, pageEl: HTMLElement, page: numbe
  * 上方放不下（会被顶栏遮住）时改放到选区末行下方，而不是压在选区上或跑到页面顶部。
  */
 function selectionBarTop(top: number, bottom: number): number {
+  // 选区已整块滚出视口时（top 很负），钳到可见范围，避免工具条飞到屏幕顶端被裁掉
+  if (bottom < 56) return 56;
+  if (top > window.innerHeight - 8) return Math.max(56, window.innerHeight - 56);
   const above = top - 52;
   if (above >= 56) return above;
   const below = bottom + 12;
   if (below + 48 <= window.innerHeight) return below;
-  return Math.max(8, Math.min(window.innerHeight - 56, above));
+  return Math.max(56, Math.min(window.innerHeight - 56, above));
 }
 
 /** Convert the app-owned touch range to the same data shape used by desktop selection. */
@@ -1113,11 +1116,28 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
     }, 0);
   };
 
-  // 工具条跟随滚动：矩形是页面归一化坐标，滚动或缩放后重新换算成视口位置
+  // 工具条跟随滚动：矩形是页面归一化坐标，滚动或缩放后重新换算成视口位置。
+  // 重排视图（approx）没有 pageEl 可换算，改从当前浏览器选区实时取视口矩形——
+  // 否则滚动后锚点停在旧位置，工具条会飘到屏幕顶端被裁掉。
   useEffect(() => {
-    if (!pending || pending.approx) return;
+    if (!pending) return;
     const el = scrollRef.current;
     const update = () => {
+      if (pending.approx) {
+        const sel = window.getSelection();
+        if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+        const r = sel.getRangeAt(0).getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) return;
+        const top = r.top;
+        const bottom = r.bottom;
+        const left = r.left + r.width / 2;
+        setPending((p) =>
+          p && p.approx && (Math.abs(p.anchorTop - top) > 0.5 || Math.abs(p.anchorBottom - bottom) > 0.5 || Math.abs(p.anchorLeft - left) > 0.5)
+            ? { ...p, anchorTop: top, anchorBottom: bottom, anchorLeft: left }
+            : p,
+        );
+        return;
+      }
       const a = anchorsForRects(pending.pageEl, pending.rects);
       if (!a) return;
       setPending((p) =>
@@ -1448,7 +1468,7 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
 
   // ---------- 译文中的高亮位置 ----------
   // 先用启发式立即给出位置；配置了 AI 时再请模型精确对齐（结果缓存在本机）
-  const annsKey = liveAnnotations(doc).map((a) => `${a.id}:${a.updatedAt}`).join('|');
+  const annsKey = liveAnnotations(doc).map((a) => `${a.id}:${a.updatedAt}:${a.color}:${a.decoration}:${a.note}`).join('|');
   useEffect(() => {
     if (!loadedPdf || !showTrans || !Object.keys(trans).length) {
       setTransMarks({});
@@ -1568,7 +1588,12 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
   const hasTrans = transPages > 0;
   const transComplete = !!loadedPdf && transPages >= loadedPdf.numPages;
 
-  const anns = liveAnnotations(doc).sort((a, b) => a.page - b.page || a.start - b.start);
+  // annsKey 已在上方按内容生成：用它稳定引用，避免每次渲染都产生新数组，
+  // 否则 HtmlReflow 的重建 effect 会在拖选途中被触发、打断浏览器原生选区。
+  const anns = useMemo(
+    () => liveAnnotations(doc).sort((a, b) => a.page - b.page || a.start - b.start),
+    [doc, annsKey],
+  );
   const shapes = liveShapes(doc).sort((a, b) => a.page - b.page || a.createdAt - b.createdAt);
   const loaded = load.kind === 'ready' ? load.loaded : null;
   const pageCount = loaded?.pdf.numPages ?? doc.progress.pages;

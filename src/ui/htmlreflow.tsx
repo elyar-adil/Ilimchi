@@ -45,6 +45,11 @@ export function HtmlReflow(p: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
 
+  // 高亮内容签名：只在真正的内容变化时重建正文。
+  // 不能用 p.anns 数组引用作依赖——父组件每次渲染都会生成新数组，
+  // 若据此重建 innerHTML，会打断正在拖动的浏览器原生选区（起点跳到行首）。
+  const annsSig = p.anns.map((a) => `${a.id}:${a.updatedAt}:${a.color}:${a.decoration}:${a.note}`).join('|');
+
   // 每次内容或高亮变化时重新生成正文，再把高亮包裹进去
   useLayoutEffect(() => {
     const body = bodyRef.current;
@@ -96,7 +101,7 @@ export function HtmlReflow(p: Props) {
       const sw = el.scrollWidth;
       if (w > 0 && sw > w + 1) el.style.fontSize = `${Math.max(60, Math.floor((w / sw) * 100))}%`;
     });
-  }, [p.doc.html, p.anns, p.focusId, p.fontSize]);
+  }, [p.doc.html, annsSig, p.focusId, p.fontSize]);
 
   useEffect(() => {
     if (!p.jump?.id) return;

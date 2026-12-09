@@ -702,6 +702,10 @@ a.row-main:hover .row-title { color: var(--pencil); }
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
+  /* 把高亮的正片叠底限定在本页内：WebKit 上外层滚动合成层会打断与 canvas 的混合，
+     导致黄色直接盖住黑字、文字发灰。隔离后高亮只跟本页 canvas 混合。
+     transform 一并集中到这里，避免 hl-layer 自己形成合成层。 */
+  isolation: isolate;
   background: var(--page-tint, #fff);
   box-shadow: 0 0 0 1px rgba(20, 24, 28, 0.06), 0 1px 2px rgba(20, 24, 28, 0.06), 0 8px 24px rgba(20, 24, 28, 0.06);
   overflow: visible;
@@ -737,7 +741,9 @@ a.row-main:hover .row-title { color: var(--pencil); }
 .hl.underline.pink { color: var(--dot-pink); }
 .hl.underline.purple { color: var(--dot-purple); }
 .hl.focus { animation: hl-focus 1.4s var(--ease); }
-@keyframes hl-focus { 0%, 100% { filter: none; } 30%, 60% { filter: brightness(0.84) saturate(1.35); } }
+/* 不用 filter：它会连带把 canvas 文字一起压暗（重排视图里 mark 包着文字，字面会发灰）。
+   只脉冲描边，文字颜色始终不变。 */
+@keyframes hl-focus { 0%, 100% { box-shadow: inset 0 0 0 1px var(--pencil-line); } 30%, 60% { box-shadow: inset 0 0 0 2px var(--pencil); } }
 .hl.loose { opacity: 0.5; }
 .hl.selected { box-shadow: inset 0 0 0 1px var(--pencil); }
 
