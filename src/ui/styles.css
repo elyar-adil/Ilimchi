@@ -405,15 +405,15 @@ fieldset legend { padding: 0; margin-bottom: 4px; font-size: 12px; line-height: 
   box-shadow: none;
 }
 .tag-tree-row > .tag-nav-item.on {
-  background: var(--paper);
+  background: var(--wash);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: inset 2px 0 0 var(--pencil);
+  box-shadow: none;
 }
 .tag-tree-row > .tag-nav-item:hover:not(:disabled) { background: var(--wash); filter: none; }
-.tag-tree-row > .tag-nav-item.on:hover:not(:disabled) { background: var(--paper); }
+.tag-tree-row > .tag-nav-item.on:hover:not(:disabled) { background: var(--wash); }
 .tag-tree-row > .tag-nav-item .nav-count { margin-left: auto; font-size: 11px; color: var(--ink-4); }
-.tag-tree-row > .tag-nav-item.on .nav-count { color: var(--pencil); }
+.tag-tree-row > .tag-nav-item.on .nav-count { color: var(--ink-3); }
 .tag-row-actions {
   display: flex;
   align-items: center;
