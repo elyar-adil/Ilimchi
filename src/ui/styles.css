@@ -390,7 +390,7 @@ fieldset legend { padding: 0; margin-bottom: 4px; font-size: 12px; line-height: 
 }
 .tag-tree-toggle.collapsed span { transform: rotate(-45deg); }
 .tag-tree-toggle:hover:not(:disabled) { background: var(--wash); color: var(--ink-2); filter: none; }
-.tag-tree-toggle.empty { pointer-events: none; }
+.tag-tree-toggle.leaf { pointer-events: none; }
 .tag-tree-row > .tag-nav-item {
   flex: 1;
   min-width: 0;
@@ -412,7 +412,8 @@ fieldset legend { padding: 0; margin-bottom: 4px; font-size: 12px; line-height: 
 }
 .tag-tree-row > .tag-nav-item:hover:not(:disabled) { background: var(--wash); filter: none; }
 .tag-tree-row > .tag-nav-item.on:hover:not(:disabled) { background: var(--paper); }
-.tag-tree-row > .tag-nav-item .nav-count { margin-left: auto; }
+.tag-tree-row > .tag-nav-item .nav-count { margin-left: auto; font-size: 11px; color: var(--ink-4); }
+.tag-tree-row > .tag-nav-item.on .nav-count { color: var(--pencil); }
 .tag-row-actions {
   display: flex;
   align-items: center;
@@ -423,6 +424,7 @@ fieldset legend { padding: 0; margin-bottom: 4px; font-size: 12px; line-height: 
 }
 .tag-tree-row:hover .tag-row-actions,
 .tag-tree-row:focus-within .tag-row-actions { opacity: 1; }
+@media (hover: none) { .tag-row-actions { opacity: 1; } }
 .tag-row-actions .icon-btn { color: var(--ink-4); }
 .tag-row-actions .icon-btn:hover:not(:disabled) { color: var(--ink-2); }
 .tag-row-actions .tag-delete:hover:not(:disabled) { color: var(--red-pencil); }
