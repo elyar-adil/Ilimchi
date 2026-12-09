@@ -18,7 +18,7 @@ import type { PaperStore } from '../core/store';
 import type { Annotation, AnnotationDecoration, HighlightColor, InkColor, InkShape, PaperDoc, Rect, Shape, TextShape } from '../core/types';
 import { HIGHLIGHT_COLORS, MARKER_COLORS, PEN_COLORS } from '../core/types';
 import { openPdf, type PDFDoc } from '../pdf/engine';
-import { rawOffsetAtPoint, rawText, readableSlice, rectsForOffsets, selectionToPending, type PendingSelection } from '../pdf/text';
+import { rawOffsetAtPoint, rawText, readableSlice, rectsForOffsets, selectionToPending, anchorsForRects, type PendingSelection } from '../pdf/text';
 import { useStoreRerender } from './nav';
 import { restoreSnapshot, snapshotOf, type Snapshot } from '../core/undo';
 import { sourceLabel } from './shared';
@@ -161,6 +161,18 @@ function makeTouchSelection(layer: HTMLElement, pageEl: HTMLElement, page: numbe
   return rects.length ? { page, layer, pageEl, start, end, rects } : null;
 }
 
+/**
+ * 选区工具条的纵向位置：默认贴在选区首行上方；
+ * 上方放不下（会被顶栏遮住）时改放到选区末行下方，而不是压在选区上或跑到页面顶部。
+ */
+function selectionBarTop(top: number, bottom: number): number {
+  const above = top - 52;
+  if (above >= 56) return above;
+  const below = bottom + 12;
+  if (below + 48 <= window.innerHeight) return below;
+  return Math.max(8, Math.min(window.innerHeight - 56, above));
+}
+
 /** Convert the app-owned touch range to the same data shape used by desktop selection. */
 function touchSelectionToPending(selection: TouchTextSelection): PendingSelection | null {
   const raw = rawText(selection.layer);
@@ -168,10 +180,8 @@ function touchSelectionToPending(selection: TouchTextSelection): PendingSelectio
   if (!quote) return null;
   const context = contextOf(raw, selection.start, selection.end);
   const rects = selection.rects;
-  const pageBox = selection.pageEl.getBoundingClientRect();
-  const top = Math.min(...rects.map((r) => r.y)) * pageBox.height + pageBox.top;
-  const last = rects[rects.length - 1];
-  const left = (last.x + last.w / 2) * pageBox.width + pageBox.left;
+  const anchors = anchorsForRects(selection.pageEl, rects);
+  if (!anchors) return null;
   return {
     page: selection.page,
     pageEl: selection.pageEl,
@@ -182,8 +192,9 @@ function touchSelectionToPending(selection: TouchTextSelection): PendingSelectio
     prefix: context.prefix,
     suffix: context.suffix,
     rects,
-    anchorTop: top,
-    anchorLeft: left,
+    anchorTop: anchors.top,
+    anchorBottom: anchors.bottom,
+    anchorLeft: anchors.left,
   };
 }
 
@@ -1098,6 +1109,27 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
     }, 0);
   };
 
+  // 工具条跟随滚动：矩形是页面归一化坐标，滚动或缩放后重新换算成视口位置
+  useEffect(() => {
+    if (!pending || pending.approx) return;
+    const el = scrollRef.current;
+    const update = () => {
+      const a = anchorsForRects(pending.pageEl, pending.rects);
+      if (!a) return;
+      setPending((p) =>
+        p && !p.approx && (Math.abs(p.anchorTop - a.top) > 0.5 || Math.abs(p.anchorBottom - a.bottom) > 0.5 || Math.abs(p.anchorLeft - a.left) > 0.5)
+          ? { ...p, anchorTop: a.top, anchorBottom: a.bottom, anchorLeft: a.left }
+          : p,
+      );
+    };
+    el?.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    return () => {
+      el?.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [pending]);
+
   const copySelectedText = async () => {
     if (!pending) return;
     try {
@@ -1838,7 +1870,7 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
         <div
           class="selection-bar"
           style={{
-            top: `${Math.max(8, Math.min(window.innerHeight - 56, pending.anchorTop < 72 ? pending.anchorTop + 24 : pending.anchorTop - 52))}px`,
+            top: `${selectionBarTop(pending.anchorTop, pending.anchorBottom)}px`,
             left: `${Math.max(Math.min(220, window.innerWidth / 2), Math.min(window.innerWidth - Math.min(220, window.innerWidth / 2), pending.anchorLeft))}px`,
           }}
           onMouseDown={(e) => e.preventDefault()}

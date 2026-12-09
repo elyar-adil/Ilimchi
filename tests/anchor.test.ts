@@ -82,4 +82,31 @@ describe('mergeLineRects', () => {
   it('丢弃退化与异常矩形', () => {
     expect(mergeLineRects([{ x: 0, y: 0, w: 0, h: 0.02 }, { x: 0, y: 0, w: 0.2, h: 0.9 }])).toEqual([]);
   });
+  it('空隙阈值按页面宽高比换算：宽页面上同样的空隙不再合并', () => {
+    const rects = [
+      { x: 0.1, y: 0.2, w: 0.1, h: 0.02 },
+      { x: 0.22, y: 0.2, w: 0.1, h: 0.02 },
+    ];
+    // 高页面（aspect < 1）：x 方向的 0.02 相当于更小的实际宽度，合并
+    expect(mergeLineRects(rects, 0.5)).toHaveLength(1);
+    // 宽页面（aspect > 1）：同样的归一化空隙实际更宽，拆开
+    expect(mergeLineRects(rects, 2)).toHaveLength(2);
+  });
+  it('公式的上下标与主行合并成一个矩形', () => {
+    const out = mergeLineRects([
+      { x: 0.1, y: 0.2, w: 0.1, h: 0.02 },
+      { x: 0.2, y: 0.192, w: 0.02, h: 0.012 },
+      { x: 0.23, y: 0.208, w: 0.03, h: 0.012 },
+    ]);
+    expect(out).toHaveLength(1);
+    expect(out[0].y).toBeCloseTo(0.192);
+    expect(out[0].h).toBeCloseTo(0.208 + 0.012 - 0.192);
+  });
+  it('上下标先于主行出现时也能合并', () => {
+    const out = mergeLineRects([
+      { x: 0.2, y: 0.192, w: 0.02, h: 0.012 },
+      { x: 0.1, y: 0.2, w: 0.1, h: 0.02 },
+    ]);
+    expect(out).toHaveLength(1);
+  });
 });

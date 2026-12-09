@@ -164,6 +164,7 @@ export function HtmlReflow(p: Props) {
             suffix: ctx.suffix,
             rects: rectsForRaw(layout, best.start, best.end),
             anchorTop: box.top,
+            anchorBottom: box.bottom,
             anchorLeft: box.left + box.width / 2,
           });
           return;
@@ -180,10 +181,11 @@ export function HtmlReflow(p: Props) {
           quote,
           prefix: ctx.prefix,
           suffix: layout.raw.slice(end, end + 32),
-          rects: mergeLineRects(vb.runs.flatMap(([a, b]) => rectsForRaw(layout, a, b))),
+          rects: mergeLineRects(vb.runs.flatMap(([a, b]) => rectsForRaw(layout, a, b)), layout.width / layout.height),
           // 原始文本里找不到连续引用，原版页面无法再重新定位：直接采用这里算出的矩形
           trust: true,
           anchorTop: box.top,
+          anchorBottom: box.bottom,
           anchorLeft: box.left + box.width / 2,
         });
       }, 250);

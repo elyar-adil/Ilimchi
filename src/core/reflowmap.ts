@@ -51,7 +51,7 @@ export function rectsForRaw(layout: PageLayout, s: number, e: number): Rect[] {
     const w = p.x1 - p.x0;
     rects.push({ x: p.x0 + (w * (a - p.off)) / p.len, y: p.top, w: (w * (b - a)) / p.len, h: p.bottom - p.top });
   }
-  return mergeLineRects(rects);
+  return mergeLineRects(rects, layout.width / layout.height);
 }
 
 /** 译文块对应的版面块序号：新缓存记录了 i，旧缓存按位置匹配 */

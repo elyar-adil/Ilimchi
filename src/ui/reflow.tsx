@@ -27,6 +27,8 @@ export interface ReflowSelection {
   suffix: string;
   rects: Rect[];
   anchorTop: number;
+  /** 选区末行的下沿（视口坐标） */
+  anchorBottom: number;
   anchorLeft: number;
   /** 矩形可信（不必在原版页面重新定位） */
   trust?: boolean;
@@ -474,6 +476,7 @@ function readSelection(root: HTMLElement | null, layouts: (PageLayout | null)[])
     suffix: ctx.suffix,
     rects: rectsForRaw(layout, start, end),
     anchorTop: box.top,
+    anchorBottom: box.bottom,
     anchorLeft: box.left + box.width / 2,
   };
 }

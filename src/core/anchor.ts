@@ -157,8 +157,14 @@ export function locateQuote(pageText: string, sel: Selector, minFuzzy = 0.85): M
 
 // ---------- 矩形处理 ----------
 
-/** 同一行内的矩形合并，去掉被包含的碎片和异常矩形，减少存储体积并让高亮连续。 */
-export function mergeLineRects(rects: Rect[]): Rect[] {
+/**
+ * 同一行内的矩形合并，去掉被包含的碎片和异常矩形，减少存储体积并让高亮连续。
+ *
+ * 矩形的 x / w 按页面宽度归一化，y / h 按页面高度归一化，两者单位不同，
+ * 所以判断"空隙算不算同一行"必须用 aspect（页面宽高比）换算到同一单位，
+ * 否则同一段文字在不同页面比例下会时合时不合（两端对齐的宽词间距最明显）。
+ */
+export function mergeLineRects(rects: Rect[], aspect = 1): Rect[] {
   const valid = rects.filter((r) => r.w > 0.0005 && r.h > 0.0005 && r.w <= 1.01 && r.h <= 0.5);
   if (valid.length === 0) return [];
 
@@ -167,25 +173,53 @@ export function mergeLineRects(rects: Rect[]): Rect[] {
   const sane = valid.filter((r) => r.h <= median * 3);
 
   const sorted = [...sane].sort((a, b) => a.y - b.y || a.x - b.x);
-  const lines: Rect[][] = [];
+  // 竖直方向有重叠才算同一行：公式的上下标与主行重叠，相邻两行文字只是相接（不会重叠）。
+  // 合并与处理顺序无关：上下标可能先于主行出现，所以把与新矩形重叠的组全部并到一起。
+  const lines: { top: number; bottom: number; rects: Rect[] }[] = [];
   for (const r of sorted) {
-    const cy = r.y + r.h / 2;
-    const line = lines.find((l) => {
-      const ref = l[0];
-      return Math.abs(ref.y + ref.h / 2 - cy) < Math.min(ref.h, r.h) * 0.5;
-    });
-    if (line) line.push(r);
-    else lines.push([r]);
+    const hits = lines.filter((l) => Math.min(l.bottom, r.y + r.h) - Math.max(l.top, r.y) > Math.min(l.bottom - l.top, r.h) * 0.15);
+    if (hits.length === 0) {
+      lines.push({ top: r.y, bottom: r.y + r.h, rects: [r] });
+      continue;
+    }
+    const merged = {
+      top: Math.min(r.y, ...hits.map((l) => l.top)),
+      bottom: Math.max(r.y + r.h, ...hits.map((l) => l.bottom)),
+      rects: [r, ...hits.flatMap((l) => l.rects)],
+    };
+    for (const l of hits) lines.splice(lines.indexOf(l), 1);
+    lines.push(merged);
+  }
+  // 收尾：上下标先出现时，主行与它各自成组，这里再把竖直重叠的组并起来
+  for (let merged = true; merged; ) {
+    merged = false;
+    outer: for (let i = 0; i < lines.length; i++) {
+      for (let j = i + 1; j < lines.length; j++) {
+        const a = lines[i];
+        const b = lines[j];
+        if (Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) <= Math.min(a.bottom - a.top, b.bottom - b.top) * 0.15) continue;
+        lines[i] = {
+          top: Math.min(a.top, b.top),
+          bottom: Math.max(a.bottom, b.bottom),
+          rects: [...a.rects, ...b.rects],
+        };
+        lines.splice(j, 1);
+        merged = true;
+        break outer;
+      }
+    }
   }
 
   const out: Rect[] = [];
   for (const line of lines) {
-    line.sort((a, b) => a.x - b.x);
-    let cur = { ...line[0] };
-    for (let i = 1; i < line.length; i++) {
-      const r = line[i];
+    const rs = line.rects.sort((a, b) => a.x - b.x);
+    // 行内空隙（两端对齐的词间距、公式里的间隔）用行高做阈值；分栏的栏间距远大于此，不会被连起来
+    const maxGap = ((line.bottom - line.top) * 1.25) / (aspect || 1);
+    let cur = { ...rs[0] };
+    for (let i = 1; i < rs.length; i++) {
+      const r = rs[i];
       const gap = r.x - (cur.x + cur.w);
-      if (gap <= Math.max(cur.h, r.h) * 0.6) {
+      if (gap <= maxGap) {
         const x2 = Math.max(cur.x + cur.w, r.x + r.w);
         const y1 = Math.min(cur.y, r.y);
         const y2 = Math.max(cur.y + cur.h, r.y + r.h);

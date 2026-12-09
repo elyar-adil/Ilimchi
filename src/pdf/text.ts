@@ -117,7 +117,7 @@ export function rectsForOffsets(layer: HTMLElement, pageEl: HTMLElement, start: 
       out.push({ x: (r.left - pb.left) / W, y: (r.top - pb.top) / H, w: r.width / W, h: r.height / H });
     }
   }
-  return mergeLineRects(out);
+  return mergeLineRects(out, W / H);
 }
 
 export interface PendingSelection {
@@ -131,11 +131,32 @@ export interface PendingSelection {
   suffix: string;
   rects: Rect[];
   anchorTop: number;
+  /** 选区末行的下沿（视口坐标）：上方放不下工具条时改放到选区下方 */
+  anchorBottom: number;
   anchorLeft: number;
   /** 来自重排视图：矩形为估算值 */
   approx?: boolean;
   /** 矩形可信，不需要重新定位 */
   trust?: boolean;
+}
+
+/**
+ * 由页面归一化矩形换算选区在视口中的上沿、下沿与首行中心。
+ * 不直接用 Range.getBoundingClientRect()：文字层的 span 都是绝对定位，
+ * WebKit 给出的范围框会包含 span 之间的“空隙”，位置可能偏到很远。
+ */
+export function anchorsForRects(pageEl: HTMLElement, rects: Rect[]): { top: number; bottom: number; left: number } | null {
+  const pb = pageEl.getBoundingClientRect();
+  if (!rects.length || !pb.width || !pb.height) return null;
+  const first = [...rects].sort((a, b) => a.y - b.y || a.x - b.x)[0];
+  const band = rects.filter((r) => Math.min(r.y + r.h, first.y + first.h) - Math.max(r.y, first.y) > Math.min(r.h, first.h) * 0.4);
+  const x1 = Math.min(...band.map((r) => r.x));
+  const x2 = Math.max(...band.map((r) => r.x + r.w));
+  return {
+    top: pb.top + Math.min(...rects.map((r) => r.y)) * pb.height,
+    bottom: pb.top + Math.max(...rects.map((r) => r.y + r.h)) * pb.height,
+    left: pb.left + ((x1 + x2) / 2) * pb.width,
+  };
 }
 
 const CTX = 40;
@@ -158,6 +179,8 @@ export function selectionToPending(sel: Selection): PendingSelection | null {
   const quote = readableSlice(layer, start, end);
   if (quote === '') return null;
   const rect = range.getBoundingClientRect();
+  const rects = rectsForOffsets(layer, pageEl, start, end);
+  const anchors = anchorsForRects(pageEl, rects);
   return {
     page: Number(pageEl.dataset.page),
     pageEl,
@@ -167,9 +190,10 @@ export function selectionToPending(sel: Selection): PendingSelection | null {
     quote,
     prefix: raw.slice(Math.max(0, start - CTX), start),
     suffix: raw.slice(end, end + CTX),
-    rects: rectsForOffsets(layer, pageEl, start, end),
-    anchorTop: rect.top,
-    anchorLeft: rect.left + rect.width / 2,
+    rects,
+    anchorTop: anchors?.top ?? rect.top,
+    anchorBottom: anchors?.bottom ?? rect.bottom,
+    anchorLeft: anchors?.left ?? rect.left + rect.width / 2,
   };
 }
 
