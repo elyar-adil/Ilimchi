@@ -466,7 +466,7 @@ function TagTreeItem({ node, depth, editing, view, onSelect, onRename, onDelete 
             <span />
           </button>
         ) : (
-          <span class="tag-tree-toggle empty" aria-hidden="true" />
+          <span class="tag-tree-toggle leaf" aria-hidden="true" />
         )}
         {renaming ? (
           <form class="tag-inline-rename" onSubmit={(e) => { e.preventDefault(); commitRename(); }}>
