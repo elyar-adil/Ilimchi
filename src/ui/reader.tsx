@@ -126,7 +126,7 @@ interface TouchPointerCandidate {
   layer: HTMLElement;
   pageEl: HTMLElement;
   page: number;
-  mode: 'pending' | 'selecting' | 'adjusting' | 'panning';
+  mode: 'pending' | 'selecting' | 'adjusting';
   start: number;
   end: number;
   edge?: 'start' | 'end';
@@ -618,78 +618,34 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
 
   /**
    * 触控与触控板手势（只作用于阅读区，不影响鼠标）：
-   * - 手指拖动：交给浏览器原生滚动（iOS 上自定义平移不可靠，原生滚动也更顺滑）
-   * - 双指捏合：缩放（以双指中点为中心）；Safari 用其专有的 gesture 事件，其他浏览器用指针事件
-   * - 长按文字：自定义选区；选择过程中阻止原生滚动
+   * - 手指单指拖动：完全交给浏览器原生滚动。这里绝不能在 pointerdown 上 preventDefault()，
+   *   否则 iOS / iPadOS 的 WebKit 会把整片区域判定为“不可滚动”，手指就完全滑不动了
+   *   （双指捏合与手写笔不受影响，所以很容易误判成“只有缩放能用”）。
+   * - 手指长按文字（静止约 0.4 秒）：进入自绘选区，从这一刻起才阻止原生滚动
+   * - 双指捏合：缩放（以双指中点为中心）；Safari 用其专有的 gesture 事件，其他浏览器用 Touch 事件
+   * - 手写笔：按下即选中一个词，拖动扩展选区
    * - 笔处于使用中（1.5 秒内）或大面积接触（手掌）：忽略触摸，防止误触
    * - 触控板捏合 / Ctrl+滚轮：缩放阅读区，而不是整个浏览器界面
    */
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const touches = new Map<number, { x: number; y: number }>();
     const candidates = new Map<number, TouchPointerCandidate>();
     let lastPenAt = 0;
-    let pinch: { dist: number; zoom: number } | null = null;
-    let samples: { t: number; x: number; y: number }[] = [];
-    let inertiaId = 0;
-    const PALM_PX = 40;
+    const PALM_PX = 60;
     const PEN_GRACE_MS = 1500;
+    const LONG_PRESS_MS = 430;
+    const MOVE_SLOP = 9;
     // Safari（iOS / iPadOS / macOS）提供 gesture 事件，捏合缩放用它最可靠
     const safariGestures = 'ongesturestart' in window;
     let gestureBase: { zoom: number; x: number; y: number } | null = null;
+    /** 手指的长按 / 拖手柄候选；同一时间只有一根手指参与选区 */
+    let finger: TouchPointerCandidate | null = null;
+    let fingerId = -1;
+    /** 非 Safari 的双指捏合 */
+    let pinch: { dist: number; zoom: number } | null = null;
 
-    const stopInertia = () => {
-      if (inertiaId) cancelAnimationFrame(inertiaId);
-      inertiaId = 0;
-    };
-
-    /** 松手时根据最近的采样估算速度（px/ms），然后按指数衰减继续滚动。 */
-    const startInertia = () => {
-      const now = performance.now();
-      const recent = samples.filter((s) => now - s.t <= 100);
-      samples = [];
-      if (recent.length < 2 || now - recent[recent.length - 1].t > 60) return;
-      const a = recent[0];
-      const b = recent[recent.length - 1];
-      const dt = b.t - a.t;
-      if (dt <= 0) return;
-      const clamp = (v: number) => Math.max(-3, Math.min(3, v));
-      let vx = clamp((b.x - a.x) / dt);
-      let vy = clamp((b.y - a.y) / dt);
-      if (Math.hypot(vx, vy) < 0.05) return;
-      let last = now;
-      const step = (t: number) => {
-        const frame = Math.min(50, t - last);
-        last = t;
-        const beforeY = el.scrollTop;
-        const beforeX = el.scrollLeft;
-        el.scrollTop -= vy * frame;
-        el.scrollLeft -= vx * frame;
-        const decay = Math.exp(-frame / 280);
-        vx *= decay;
-        vy *= decay;
-        const moved = Math.abs(el.scrollTop - beforeY) + Math.abs(el.scrollLeft - beforeX);
-        if (Math.hypot(vx, vy) < 0.02 || moved < 0.01) {
-          inertiaId = 0;
-          return;
-        }
-        inertiaId = requestAnimationFrame(step);
-      };
-      inertiaId = requestAnimationFrame(step);
-    };
-
-    const centroid = () => {
-      const pts = [...touches.values()];
-      return {
-        x: pts.reduce((s, p) => s + p.x, 0) / pts.length,
-        y: pts.reduce((s, p) => s + p.y, 0) / pts.length,
-      };
-    };
-    const dist = () => {
-      const [a, b] = [...touches.values()];
-      return Math.hypot(a.x - b.x, a.y - b.y) || 1;
-    };
+    const rootOf = () => el.closest('.reader') as HTMLElement | null;
 
     const selectionOffsetAt = (c: TouchPointerCandidate, x: number, y: number): number | null => {
       const direct = rawOffsetAtPoint(c.layer, x, y);
@@ -700,29 +656,58 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
       return rawOffsetAtPoint(c.layer, px, py);
     };
 
-    const beginPanFromCandidate = (c: TouchPointerCandidate) => {
+    const dropCandidate = (c: TouchPointerCandidate) => {
       if (c.timer !== undefined) window.clearTimeout(c.timer);
       c.timer = undefined;
       if (c.handleEl) c.handleEl.style.pointerEvents = '';
-      c.mode = 'panning';
-      touches.set(c.pointerId, { x: c.startX, y: c.startY });
-      samples = [{ t: performance.now(), x: c.startX, y: c.startY }];
+    };
+    const dropFinger = () => {
+      if (finger) dropCandidate(finger);
+      finger = null;
+      fingerId = -1;
     };
 
+    const extendSelection = (c: TouchPointerCandidate, x: number, y: number) => {
+      const offset = selectionOffsetAt(c, x, y);
+      if (offset === null) return;
+      if (c.mode === 'selecting') c.end = offset;
+      else if (c.edge === 'start') c.start = Math.min(offset, c.end - 1);
+      else c.end = Math.max(offset, c.start + 1);
+      const next = makeTouchSelection(c.layer, c.pageEl, c.page, c.start, c.end);
+      if (next) writeTouchSelection(next);
+    };
+
+    const commitSelection = () => {
+      const selection = touchSelectionRef.current;
+      const next = selection ? touchSelectionToPending(selection) : null;
+      setPending(next);
+      if (!next) writeTouchSelection(null);
+    };
+
+    /** 长按到期：选中手指下的词，进入自绘选区 */
+    const beginFingerSelection = (c: TouchPointerCandidate) => {
+      dropCandidate(c);
+      const offset = selectionOffsetAt(c, c.startX, c.startY);
+      if (offset === null) {
+        dropFinger();
+        return;
+      }
+      const word = wordRangeAt(rawText(c.layer), offset);
+      c.start = word.start;
+      c.end = word.end;
+      c.mode = 'selecting';
+      setPending(null);
+      const next = makeTouchSelection(c.layer, c.pageEl, c.page, c.start, c.end);
+      if (next) writeTouchSelection(next);
+      else dropFinger();
+    };
+
+    // ---------- 手写笔（Pointer 事件） ----------
     const onDown = (e: PointerEvent) => {
       const target = e.target instanceof Element ? e.target : null;
-      const root = el.closest('.reader') as HTMLElement | null;
-      const isPen = e.pointerType === 'pen';
-      const isTouch = e.pointerType === 'touch';
-
-      if (isPen) {
-        lastPenAt = performance.now();
-        stopInertia();
-      } else if (isTouch) {
-        if (performance.now() - lastPenAt < PEN_GRACE_MS) return;
-        if (e.width > PALM_PX || e.height > PALM_PX) return;
-        stopInertia();
-      } else {
+      const root = rootOf();
+      // 手指全部交给 Touch 事件处理，这里只管鼠标与笔
+      if (e.pointerType !== 'pen') {
         if (e.pointerType === 'mouse') {
           if (root) root.dataset.touchSelect = 'false';
           if (target?.closest('.textLayer')) {
@@ -732,10 +717,11 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
         }
         return;
       }
+      lastPenAt = performance.now();
 
       const handle = target?.closest('[data-touch-selection-handle]') as HTMLElement | null;
       const existing = touchSelectionRef.current;
-      if (handle && existing && toolRef.current === 'select' && touches.size === 0 && candidates.size === 0) {
+      if (handle && existing && toolRef.current === 'select' && candidates.size === 0) {
         if (root) root.dataset.touchSelect = 'true';
         const edge = handle.dataset.touchSelectionHandle === 'start' ? 'start' : 'end';
         const candidate: TouchPointerCandidate = {
@@ -751,7 +737,7 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
           edge,
           handleEl: handle,
         };
-        // Let caretPositionFromPoint see the text underneath the handle while the finger or stylus drags.
+        // Let caretPositionFromPoint see the text underneath the handle while the stylus drags.
         handle.style.pointerEvents = 'none';
         candidates.set(e.pointerId, candidate);
         try { el.setPointerCapture(e.pointerId); } catch { /* implicit pointer capture is sufficient */ }
@@ -760,159 +746,173 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
       }
 
       const layer = target?.closest('.textLayer') as HTMLElement | null;
-      if (layer && toolRef.current === 'select' && touches.size === 0 && candidates.size === 0) {
-        const pageEl = layer.closest('[data-page]') as HTMLElement | null;
-        if (pageEl) {
-          if (root) root.dataset.touchSelect = 'true';
-          setPending(null);
-          writeTouchSelection(null);
-          const candidate: TouchPointerCandidate = {
-            pointerId: e.pointerId,
-            startX: e.clientX,
-            startY: e.clientY,
-            layer,
-            pageEl,
-            page: Number(pageEl.dataset.page),
-            mode: isPen ? 'selecting' : 'pending',
-            start: 0,
-            end: 0,
-          };
-          if (isPen) {
-            const offset = selectionOffsetAt(candidate, e.clientX, e.clientY);
-            if (offset === null) {
-              if (root) root.dataset.touchSelect = 'false';
-              return;
-            }
-            const word = wordRangeAt(rawText(layer), offset);
-            candidate.start = word.start;
-            candidate.end = word.end;
-            candidates.set(e.pointerId, candidate);
-            const next = makeTouchSelection(layer, pageEl, candidate.page, candidate.start, candidate.end);
-            if (next) writeTouchSelection(next);
-            else {
-              candidates.delete(e.pointerId);
-              if (root) root.dataset.touchSelect = 'false';
-              return;
-            }
-          } else {
-            candidates.set(e.pointerId, candidate);
-            candidate.timer = window.setTimeout(() => {
-              if (candidate.mode !== 'pending') return;
-              const offset = selectionOffsetAt(candidate, candidate.startX, candidate.startY);
-              if (offset === null) {
-                beginPanFromCandidate(candidate);
-                return;
-              }
-              const word = wordRangeAt(rawText(candidate.layer), offset);
-              candidate.start = word.start;
-              candidate.end = word.end;
-              candidate.mode = 'selecting';
-              const next = makeTouchSelection(candidate.layer, candidate.pageEl, candidate.page, candidate.start, candidate.end);
-              if (next) writeTouchSelection(next);
-              else beginPanFromCandidate(candidate);
-            }, 430);
-          }
-          try { el.setPointerCapture(e.pointerId); } catch { /* implicit pointer capture is sufficient */ }
-          e.preventDefault();
+      const pageEl = layer?.closest('[data-page]') as HTMLElement | null;
+      if (layer && pageEl && toolRef.current === 'select' && candidates.size === 0) {
+        const candidate: TouchPointerCandidate = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          layer,
+          pageEl,
+          page: Number(pageEl.dataset.page),
+          mode: 'selecting',
+          start: 0,
+          end: 0,
+        };
+        const offset = selectionOffsetAt(candidate, e.clientX, e.clientY);
+        if (offset === null) {
+          if (root) root.dataset.touchSelect = 'false';
           return;
         }
-      }
-
-      if (isPen) {
-        if (root) root.dataset.touchSelect = 'false';
-        return;
-      }
-
-      // A second finger should take over for pan/pinch rather than creating a second text selection.
-      if (candidates.size > 0) {
-        for (const candidate of candidates.values()) beginPanFromCandidate(candidate);
-        writeTouchSelection(null);
-        setPending(null);
-      }
-      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (touches.size === 1) samples = [{ t: performance.now(), x: e.clientX, y: e.clientY }];
-      if (touches.size === 2) {
-        samples = [];
-        const base = gesture.current ? gesture.current.z0 * gesture.current.k : zoomRef.current;
-        pinch = { dist: dist(), zoom: base };
-      }
-    };
-    const onMove = (e: PointerEvent) => {
-      const candidate = candidates.get(e.pointerId);
-      if (candidate && candidate.mode === 'pending') {
-        if (Math.hypot(e.clientX - candidate.startX, e.clientY - candidate.startY) < 9) return;
-        beginPanFromCandidate(candidate);
-      }
-      if (candidate && (candidate.mode === 'selecting' || candidate.mode === 'adjusting')) {
-        const offset = selectionOffsetAt(candidate, e.clientX, e.clientY);
-        if (offset !== null) {
-          if (candidate.mode === 'selecting') {
-            candidate.end = offset;
-          } else if (candidate.edge === 'start') {
-            candidate.start = Math.min(offset, candidate.end - 1);
-          } else {
-            candidate.end = Math.max(offset, candidate.start + 1);
-          }
-          const next = makeTouchSelection(candidate.layer, candidate.pageEl, candidate.page, candidate.start, candidate.end);
-          if (next) writeTouchSelection(next);
+        const word = wordRangeAt(rawText(layer), offset);
+        candidate.start = word.start;
+        candidate.end = word.end;
+        const next = makeTouchSelection(layer, pageEl, candidate.page, candidate.start, candidate.end);
+        if (!next) {
+          if (root) root.dataset.touchSelect = 'false';
+          return;
         }
+        if (root) root.dataset.touchSelect = 'true';
+        setPending(null);
+        writeTouchSelection(next);
+        candidates.set(e.pointerId, candidate);
+        try { el.setPointerCapture(e.pointerId); } catch { /* implicit pointer capture is sufficient */ }
         e.preventDefault();
         return;
       }
 
-      const prev = touches.get(e.pointerId);
-      if (!prev) return;
-      const cur = { x: e.clientX, y: e.clientY };
-      touches.set(e.pointerId, cur);
-      // 单指触摸由浏览器原生滚动；只有触控笔拖动空白处时才手动平移
-      if (touches.size === 1) {
-        if (e.pointerType === 'touch') return;
-        el.scrollTop -= cur.y - prev.y;
-        el.scrollLeft -= cur.x - prev.x;
-        samples.push({ t: performance.now(), x: cur.x, y: cur.y });
-        if (samples.length > 12) samples.shift();
-        return;
-      }
-      if (touches.size === 2 && pinch && !safariGestures) {
-        const c = centroid();
-        const box = el.getBoundingClientRect();
-        zoomLive(pinch.zoom * (dist() / pinch.dist), c.x - box.left, c.y - box.top);
-      }
+      if (root) root.dataset.touchSelect = 'false';
+    };
+    const onMove = (e: PointerEvent) => {
+      const candidate = candidates.get(e.pointerId);
+      if (!candidate) return;
+      extendSelection(candidate, e.clientX, e.clientY);
+      e.preventDefault();
     };
     const onUp = (e: PointerEvent) => {
       const candidate = candidates.get(e.pointerId);
-      if (candidate) {
-        if (candidate.timer !== undefined) window.clearTimeout(candidate.timer);
-        if (candidate.handleEl) candidate.handleEl.style.pointerEvents = '';
-        if (candidate.mode === 'pending') {
-          candidates.delete(e.pointerId);
-          return;
-        }
-        if (candidate.mode === 'selecting' || candidate.mode === 'adjusting') {
-          candidates.delete(e.pointerId);
-          const selection = touchSelectionRef.current;
-          const next = selection ? touchSelectionToPending(selection) : null;
-          setPending(next);
-          if (!next) writeTouchSelection(null);
-          return;
-        }
-        candidates.delete(e.pointerId);
-      }
-      const wasPinch = touches.size >= 2;
-      touches.delete(e.pointerId);
-      if (wasPinch && touches.size < 2) {
-        pinch = null;
-        commitZoom();
-        samples = [];
-      }
-      if (touches.size === 0 && !wasPinch && e.pointerType !== 'touch') startInertia();
+      if (!candidate) return;
+      dropCandidate(candidate);
+      candidates.delete(e.pointerId);
+      if (candidate.mode === 'selecting' || candidate.mode === 'adjusting') commitSelection();
     };
 
-    // 选择文字或双指缩放时，阻止原生滚动（必须是非被动监听才能生效）
-    const onTouchMove = (e: TouchEvent) => {
-      const selecting = [...candidates.values()].some((c) => c.mode === 'selecting' || c.mode === 'adjusting');
-      if (selecting || (!safariGestures && e.touches.length >= 2)) e.preventDefault();
+    // ---------- 手指（Touch 事件） ----------
+    const touchDist = (list: TouchList) =>
+      Math.hypot(list[0].clientX - list[1].clientX, list[0].clientY - list[1].clientY) || 1;
+    const touchMid = (list: TouchList) => ({
+      x: (list[0].clientX + list[1].clientX) / 2,
+      y: (list[0].clientY + list[1].clientY) / 2,
+    });
+
+    const onTouchStart = (e: TouchEvent) => {
+      const root = rootOf();
+      if (e.touches.length >= 2) {
+        // 第二根手指落下：放弃长按选词，改为捏合缩放
+        dropFinger();
+        writeTouchSelection(null);
+        setPending(null);
+        if (!safariGestures) {
+          const base = gesture.current ? gesture.current.z0 * gesture.current.k : zoomRef.current;
+          pinch = { dist: touchDist(e.touches), zoom: base };
+        }
+        return;
+      }
+      if (e.touches.length !== 1 || finger) return;
+      // 笔刚用过：忽略手掌
+      if (performance.now() - lastPenAt < PEN_GRACE_MS) return;
+      const t = e.touches[0];
+      // 大面积接触（手掌）：忽略
+      if (t.radiusX * 2 > PALM_PX || t.radiusY * 2 > PALM_PX) return;
+      if (toolRef.current !== 'select') return;
+      const target = e.target instanceof Element ? e.target : null;
+
+      const existing = touchSelectionRef.current;
+      const handle = target?.closest('[data-touch-selection-handle]') as HTMLElement | null;
+      if (handle && existing) {
+        if (root) root.dataset.touchSelect = 'true';
+        handle.style.pointerEvents = 'none';
+        finger = {
+          pointerId: t.identifier,
+          startX: t.clientX,
+          startY: t.clientY,
+          layer: existing.layer,
+          pageEl: existing.pageEl,
+          page: existing.page,
+          mode: 'adjusting',
+          start: existing.start,
+          end: existing.end,
+          edge: handle.dataset.touchSelectionHandle === 'start' ? 'start' : 'end',
+          handleEl: handle,
+        };
+        fingerId = t.identifier;
+        return;
+      }
+
+      const layer = target?.closest('.textLayer') as HTMLElement | null;
+      const pageEl = layer?.closest('[data-page]') as HTMLElement | null;
+      if (!layer || !pageEl) return;
+      // 只记录候选并启动长按计时；这里不能 preventDefault，否则原生滚动会被禁掉
+      if (root) root.dataset.touchSelect = 'true';
+      const c: TouchPointerCandidate = {
+        pointerId: t.identifier,
+        startX: t.clientX,
+        startY: t.clientY,
+        layer,
+        pageEl,
+        page: Number(pageEl.dataset.page),
+        mode: 'pending',
+        start: 0,
+        end: 0,
+      };
+      finger = c;
+      fingerId = t.identifier;
+      c.timer = window.setTimeout(() => {
+        if (finger !== c || c.mode !== 'pending') return;
+        beginFingerSelection(c);
+      }, LONG_PRESS_MS);
     };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length >= 2) {
+        dropFinger();
+        if (pinch) {
+          e.preventDefault();
+          const box = el.getBoundingClientRect();
+          const mid = touchMid(e.touches);
+          zoomLive(pinch.zoom * (touchDist(e.touches) / pinch.dist), mid.x - box.left, mid.y - box.top);
+        }
+        return;
+      }
+      const c = finger;
+      // 没有候选：什么都不做，交给浏览器原生滚动
+      if (!c) return;
+      let t: Touch | null = null;
+      for (let i = 0; i < e.touches.length; i++) if (e.touches[i].identifier === fingerId) t = e.touches[i];
+      if (!t) return;
+      if (c.mode === 'pending') {
+        // 手指开始移动：放弃长按选词，交给原生滚动（这里绝不能 preventDefault）
+        if (Math.hypot(t.clientX - c.startX, t.clientY - c.startY) < MOVE_SLOP) return;
+        dropFinger();
+        return;
+      }
+      // 已经在选区里：从这一刻起阻止原生滚动
+      e.preventDefault();
+      extendSelection(c, t.clientX, t.clientY);
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2 && pinch) {
+        pinch = null;
+        if (!safariGestures) commitZoom();
+      }
+      if (e.touches.length > 0) return;
+      const c = finger;
+      dropFinger();
+      if (!c || c.mode === 'pending') return;
+      commitSelection();
+    };
+
     type GestureEvt = Event & { scale: number; clientX: number; clientY: number };
     const onGestureStart = (ev: Event) => {
       const e = ev as GestureEvt;
@@ -923,8 +923,7 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
         x: (e.clientX ?? box.left + box.width / 2) - box.left,
         y: (e.clientY ?? box.top + box.height / 2) - box.top,
       };
-      for (const candidate of candidates.values()) if (candidate.timer !== undefined) window.clearTimeout(candidate.timer);
-      candidates.clear();
+      dropFinger();
     };
     const onGestureChange = (ev: Event) => {
       const e = ev as GestureEvt;
@@ -939,7 +938,7 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
     };
 
     const onContextMenu = (e: Event) => {
-      const root = el.closest('.reader') as HTMLElement | null;
+      const root = rootOf();
       if (root?.dataset.touchSelect === 'true') e.preventDefault();
     };
     const onWheel = (e: WheelEvent) => {
@@ -954,32 +953,37 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
     el.addEventListener('pointermove', onMove);
     el.addEventListener('pointerup', onUp);
     el.addEventListener('pointercancel', onUp);
+    // touchstart 保持被动：手指按下时不能阻止默认行为，否则整片区域无法原生滚动
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd);
+    el.addEventListener('touchcancel', onTouchEnd);
     el.addEventListener('wheel', onWheel, { passive: false });
     el.addEventListener('contextmenu', onContextMenu);
-    el.addEventListener('touchmove', onTouchMove, { passive: false });
     if (safariGestures) {
       el.addEventListener('gesturestart', onGestureStart);
       el.addEventListener('gesturechange', onGestureChange);
       el.addEventListener('gestureend', onGestureEnd);
     }
     return () => {
-      el.removeEventListener('touchmove', onTouchMove);
-      el.removeEventListener('gesturestart', onGestureStart);
-      el.removeEventListener('gesturechange', onGestureChange);
-      el.removeEventListener('gestureend', onGestureEnd);
-      for (const candidate of candidates.values()) {
-        if (candidate.timer !== undefined) window.clearTimeout(candidate.timer);
-        if (candidate.handleEl) candidate.handleEl.style.pointerEvents = '';
-      }
-      const root = el.closest('.reader') as HTMLElement | null;
+      dropFinger();
+      for (const candidate of candidates.values()) dropCandidate(candidate);
+      candidates.clear();
+      const root = rootOf();
       if (root) root.dataset.touchSelect = 'false';
-      stopInertia();
       el.removeEventListener('pointerdown', onDown);
       el.removeEventListener('pointermove', onMove);
       el.removeEventListener('pointerup', onUp);
       el.removeEventListener('pointercancel', onUp);
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
       el.removeEventListener('wheel', onWheel);
       el.removeEventListener('contextmenu', onContextMenu);
+      el.removeEventListener('gesturestart', onGestureStart);
+      el.removeEventListener('gesturechange', onGestureChange);
+      el.removeEventListener('gestureend', onGestureEnd);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load.kind]);
