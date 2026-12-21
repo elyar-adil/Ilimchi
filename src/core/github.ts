@@ -167,7 +167,7 @@ export class GitHubClient implements Remote {
     if (!this.branch) await this.getRepo();
     const res = await this.req('GET', `/repos/${enc(this.owner)}/${enc(this.repo)}/git/trees/${enc(this.branch!)}?recursive=1`);
     // 空仓库（尚无任何提交）：409 / 404
-    if (res.status === 409 || res.status === 404) return new Map();
+    if (res.status === 409) return new Map();
     if (!res.ok) await this.fail(res, tr('列出笔记文件失败'));
     const data = (await res.json()) as { tree: { path: string; type: string; sha: string }[]; truncated?: boolean };
     if (data.truncated) return this.listDirContents();
@@ -184,6 +184,7 @@ export class GitHubClient implements Remote {
     if (res.status === 404) return new Map();
     if (!res.ok) await this.fail(res, tr('列出笔记目录失败'));
     const items = (await res.json()) as { path: string; type: string; sha: string }[];
+    if (items.length >= 1000) throw new GitHubError(tr('笔记目录列表不完整，已停止同步'), 'other');
     return new Map(items.filter((i) => i.type === 'file' && i.path.endsWith('.json')).map((i) => [i.path, i.sha]));
   }
 

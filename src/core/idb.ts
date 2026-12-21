@@ -6,6 +6,7 @@ export type StoreName = (typeof STORES)[number];
 export interface Idb {
   get<T>(store: StoreName, key: string): Promise<T | undefined>;
   put(store: StoreName, key: string, value: unknown): Promise<void>;
+  putBatch?(entries: { store: StoreName; key: string; value: unknown }[]): Promise<void>;
   del(store: StoreName, key: string): Promise<void>;
   all<T>(store: StoreName): Promise<[string, T][]>;
   clear(store: StoreName): Promise<void>;
@@ -53,6 +54,13 @@ export function createIdb(name = 'paper-reader'): Idb {
       const db = await open();
       const tx = db.transaction(store, 'readwrite');
       tx.objectStore(store).put(value, key);
+      await txDone(tx);
+    },
+    async putBatch(entries) {
+      if (!entries.length) return;
+      const db = await open();
+      const tx = db.transaction([...new Set(entries.map(e => e.store))], 'readwrite');
+      for (const e of entries) tx.objectStore(e.store).put(e.value, e.key);
       await txDone(tx);
     },
     async del(store, key) {

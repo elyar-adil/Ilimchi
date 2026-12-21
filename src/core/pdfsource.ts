@@ -83,7 +83,7 @@ async function download(f: typeof fetch, url: string, opts: LoadOptions): Promis
   if (total > MAX_PDF_BYTES) throw new PdfLoadError(tr('PDF 过大（超过 150MB）'), 'too_large');
 
   let data: ArrayBuffer;
-  if (res.body && opts.onProgress) {
+  if (res.body) {
     const reader = res.body.getReader();
     const chunks: Uint8Array[] = [];
     let loaded = 0;
@@ -92,8 +92,11 @@ async function download(f: typeof fetch, url: string, opts: LoadOptions): Promis
       if (done) break;
       chunks.push(value);
       loaded += value.length;
-      if (loaded > MAX_PDF_BYTES) throw new PdfLoadError(tr('PDF 过大（超过 150MB）'), 'too_large');
-      opts.onProgress(loaded, total);
+      if (loaded > MAX_PDF_BYTES) {
+        await reader.cancel().catch(() => {});
+        throw new PdfLoadError(tr('PDF 过大（超过 150MB）'), 'too_large');
+      }
+      opts.onProgress?.(loaded, total);
     }
     const merged = new Uint8Array(loaded);
     let off = 0;
@@ -105,6 +108,7 @@ async function download(f: typeof fetch, url: string, opts: LoadOptions): Promis
   } else {
     data = await res.arrayBuffer();
   }
+  if (data.byteLength > MAX_PDF_BYTES) throw new PdfLoadError(tr('PDF 过大（超过 150MB）'), 'too_large');
   if (!isPdf(data)) throw new PdfLoadError(tr('该链接返回的不是 PDF（可能是网页）。请使用论文的 PDF 直链'), 'not_pdf');
   return data;
 }

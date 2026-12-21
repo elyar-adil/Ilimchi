@@ -47,6 +47,7 @@ export class PaperStore {
   private dueAt = Infinity;
   private chain: Promise<unknown> = Promise.resolve();
   private retryAttempt = 0;
+  private pullPending = false;
   private destroyed = false;
   private version = 0;
   private status: SyncStatus = { state: 'idle', pending: 0, lastSyncAt: null, error: null };
@@ -198,7 +199,9 @@ export class PaperStore {
     await this.exclusive(async () => {
       this.setStatus({ state: 'syncing' });
       try {
+        this.pullPending = true;
         await this.pull();
+        this.pullPending = false;
         if (opts.push !== false) await this.pushAll();
         this.onSuccess();
       } catch (e) {
@@ -379,7 +382,7 @@ export class PaperStore {
     this.timer = setTimeout(() => {
       this.timer = null;
       this.dueAt = Infinity;
-      void this.flush();
+      void (this.pullPending ? this.sync() : this.flush());
     }, delay);
   }
 
@@ -408,6 +411,10 @@ export class PaperStore {
   private async persist(id: string): Promise<void> {
     const doc = this.docs.get(id);
     const meta = this.metas.get(id);
+    if (doc && meta && this.idb.putBatch) {
+      await this.idb.putBatch([{ store: 'papers', key: id, value: doc }, { store: 'sync', key: id, value: { ...meta } }]);
+      return;
+    }
     if (doc) await this.idb.put('papers', id, doc);
     if (meta) await this.idb.put('sync', id, { ...meta });
   }
