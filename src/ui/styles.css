@@ -1699,3 +1699,22 @@ button.link:hover:not(:disabled) { text-decoration: underline; filter: none; }
   box-shadow: 0 0 0 9999px rgba(12, 16, 22, 0.2);
   pointer-events: none;
 }
+
+/* Compact, aligned selection actions; larger hit targets on touch devices. */
+.selection-bar .selection-mode, .selection-bar button.on-dark {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; min-width: 32px; height: 32px; padding: 0; line-height: 1;
+}
+.selection-bar button svg { display: block; flex-shrink: 0; }
+@media (any-pointer: coarse) {
+  .selection-bar .selection-mode, .selection-bar button.on-dark, .selection-bar .swatch {
+    width: 44px; min-width: 44px; height: 44px;
+  }
+  .selection-bar { justify-content: center; }
+  .touch-selection-handle { width: 44px; height: 44px; margin: -22px 0 0 -22px; }
+  .touch-selection-handle::after { left: 15px; top: 15px; width: 14px; height: 14px; }
+  .hl-handle { width: 44px; margin-left: -22px; }
+  .hl-handle::before { left: 21px; }
+  .hl-handle::after { left: 15px; width: 14px; height: 14px; top: -7px; }
+  .hl-handle.end::after { top: auto; bottom: -7px; }
+}

@@ -742,6 +742,7 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
         };
         // Let caretPositionFromPoint see the text underneath the handle while the stylus drags.
         handle.style.pointerEvents = 'none';
+        setPending(null);
         candidates.set(e.pointerId, candidate);
         try { el.setPointerCapture(e.pointerId); } catch { /* implicit pointer capture is sufficient */ }
         e.preventDefault();
@@ -849,12 +850,21 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
           handleEl: handle,
         };
         fingerId = t.identifier;
+        setPending(null);
+        e.preventDefault();
         return;
       }
 
       const layer = target?.closest('.textLayer') as HTMLElement | null;
       const pageEl = layer?.closest('[data-page]') as HTMLElement | null;
-      if (!layer || !pageEl) return;
+      if (!layer || !pageEl) {
+        if (!target?.closest('.selection-bar, .hl-ctl, button, input, textarea')) {
+          setPending(null);
+          writeTouchSelection(null);
+          window.getSelection()?.removeAllRanges();
+        }
+        return;
+      }
       // 只记录候选并启动长按计时；这里不能 preventDefault，否则原生滚动会被禁掉
       if (root) root.dataset.touchSelect = 'true';
       const c: TouchPointerCandidate = {
@@ -912,7 +922,13 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
       if (e.touches.length > 0) return;
       const c = finger;
       dropFinger();
-      if (!c || c.mode === 'pending') return;
+      if (!c) return;
+      if (c.mode === 'pending') {
+        setPending(null);
+        writeTouchSelection(null);
+        window.getSelection()?.removeAllRanges();
+        return;
+      }
       commitSelection();
     };
 
@@ -1795,7 +1811,7 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
                   markerColor={prefs.markerColor}
                   draft={draft}
                   touchSelection={touchSelection?.page === i + 1 ? touchSelection : null}
-                  showTouchSelectionHandles={!!pending && touchSelection?.page === i + 1}
+                  showTouchSelectionHandles={touchSelection?.page === i + 1}
                   onRendered={onRendered}
                   onAddInk={addInk}
                   onStartText={(page, x, y) => setDraft({ page, x, y })}
@@ -1905,17 +1921,17 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
           onMouseDown={(e) => e.preventDefault()}
         >
           <div class="selection-modes" role="group" aria-label={tr('标记模式')}>
-            <button type="button" class={`selection-mode ${markMode === 'highlight' ? 'on' : ''}`} aria-pressed={markMode === 'highlight'} onClick={() => setMarkMode('highlight')}>{tr('高亮')}</button>
-            <button type="button" class={`selection-mode ${markMode === 'underline' ? 'on' : ''}`} aria-pressed={markMode === 'underline'} onClick={() => setMarkMode('underline')}>{tr('下划线')}</button>
+            <button type="button" class={`selection-mode ${markMode === 'highlight' ? 'on' : ''}`} aria-pressed={markMode === 'highlight'} onClick={() => setMarkMode('highlight')} title={tr('高亮')} aria-label={tr('高亮')}><Icon name="marker" size={18} /></button>
+            <button type="button" class={`selection-mode ${markMode === 'underline' ? 'on' : ''}`} aria-pressed={markMode === 'underline'} onClick={() => setMarkMode('underline')} title={tr('下划线')} aria-label={tr('下划线')}><Icon name="underline" size={18} /></button>
           </div>
           <span class="sel-sep" />
           {HIGHLIGHT_COLORS.map((c) => (
             <button class={`swatch ${c}`} title={colorName(c)} aria-label={tr('{color}{mode}', { color: colorName(c), mode: tr(markMode === 'underline' ? '下划线' : '高亮') })} onClick={() => createHighlight(c, false)} />
           ))}
           <span class="sel-sep" />
-          <button class="ghost small on-dark" onClick={copySelectedText}>{tr('复制')}</button>
-          <button class="ghost small on-dark" onClick={() => void addSelectedTextToPaperNotes()}><Icon name="notebook" size={14} />{tr('添加到论文笔记')}</button>
-          <button class="ghost small on-dark" onClick={() => createHighlight(prefs.color, true)}>{tr('批注')}</button>
+          <button class="ghost small on-dark" onClick={copySelectedText} title={tr('复制')} aria-label={tr('复制')}><Icon name="copy" size={18} /></button>
+          <button class="ghost small on-dark" onClick={() => void addSelectedTextToPaperNotes()} title={tr('添加到论文笔记')} aria-label={tr('添加到论文笔记')}><Icon name="notebook" size={18} /></button>
+          <button class="ghost small on-dark" onClick={() => createHighlight(prefs.color, true)} title={tr('批注')} aria-label={tr('批注')}><Icon name="comment" size={18} /></button>
         </div>
       )}
       {rfHl && reflow && (() => {
@@ -1933,8 +1949,8 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
               <button class={`swatch ${c}${a.color === c ? ' on' : ''}`} title={colorName(c)} aria-label={colorName(c)} onClick={() => void edit((d) => updateAnnotation(d, a.id, { color: c }))} />
             ))}
             <span class="sel-sep" />
-            <button class="ghost small on-dark" onClick={() => { setNoteDraft(a.id); setShowSide(true); setRfHl(null); }}>{tr('批注')}</button>
-            <button class="ghost small on-dark" onClick={() => { setRfHl(null); void deleteHl(a.id); }}>{tr('删除')}</button>
+            <button class="ghost small on-dark" onClick={() => { setNoteDraft(a.id); setShowSide(true); setRfHl(null); }} title={tr('批注')} aria-label={tr('批注')}><Icon name="comment" size={18} /></button>
+            <button class="ghost small on-dark" onClick={() => { setRfHl(null); void deleteHl(a.id); }} title={tr('删除')} aria-label={tr('删除')}><Icon name="trash" size={18} /></button>
             <button class="ghost small on-dark" onClick={() => setRfHl(null)} aria-label={tr('关闭')}>×</button>
           </div>
         );
