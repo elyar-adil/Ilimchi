@@ -1718,3 +1718,47 @@ button.link:hover:not(:disabled) { text-decoration: underline; filter: none; }
   .hl-handle::after { left: 15px; width: 14px; height: 14px; top: -7px; }
   .hl-handle.end::after { top: auto; bottom: -7px; }
 }
+
+/* Touch-first PDF annotation interaction; avoid native callouts before the first long press. */
+@media (any-pointer: coarse) {
+  .reader:not([data-touch-select="false"]) .pdf-page .textLayer,
+  .reader:not([data-touch-select="false"]) .pdf-page .textLayer * {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none !important;
+    user-select: none !important;
+  }
+  .touch-selection-handle {
+    width: 48px; height: 48px; margin: -12px 0 0 -24px;
+  }
+  .touch-selection-handle::before {
+    content: ""; position: absolute; left: 23px; top: 5px; width: 2px; height: 13px; background: var(--pencil);
+  }
+  .touch-selection-handle::after {
+    left: 15px; top: 15px; width: 18px; height: 18px;
+  }
+  .hl-handle { width: 48px; margin-left: -24px; min-height: 32px; }
+  .hl-handle::before { left: 23px; }
+  .hl-handle::after { left: 15px; width: 18px; height: 18px; }
+  .selection-bar {
+    flex-wrap: nowrap; justify-content: flex-start; max-width: calc(100vw - 16px);
+    overflow-x: auto; scrollbar-width: none; min-height: 54px;
+  }
+  .selection-bar::-webkit-scrollbar { display: none; }
+  .selection-bar > *, .selection-modes > * { flex-shrink: 0; }
+}
+.page-margin-note { position: absolute; left: calc(100% + 8px); z-index: 7; color: var(--pencil); pointer-events: auto; width: 104px; }
+.page-margin-note.yellow { color: var(--dot-yellow); }
+.page-margin-note.green { color: var(--dot-green); }
+.page-margin-note.blue { color: var(--dot-blue); }
+.page-margin-note.pink { color: var(--dot-pink); }
+.page-margin-note.purple { color: var(--dot-purple); }
+.margin-note-leader { position: absolute; overflow: visible; pointer-events: none; opacity: .75; z-index: -1; }
+.margin-note-text { width: 100%; max-height: var(--note-height); overflow: hidden; padding: 6px 7px; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; line-height: 1.4; font-size: 12px; font-weight: 400; color: var(--ink); background: var(--paper); border-left: 2px solid currentColor; box-shadow: var(--float); }
+.page-margin-note.compact { left: calc(100% + 2px); width: 22px; }
+.margin-note-pin { width: 22px; min-width: 22px; height: 28px; padding: 0; display: grid; place-items: center; background: var(--paper); color: inherit; border: 1px solid currentColor; }
+.page-margin-note.editing { z-index: 10; }
+.page-margin-note.compact.editing .margin-note-editor { position: absolute; right: 0; width: min(230px, 75vw); }
+.margin-note-editor { padding: 6px; color: var(--ink); background: var(--paper); border-radius: var(--r); box-shadow: var(--float); }
+.margin-note-editor textarea { width: 100%; min-width: 0; resize: vertical; font-size: 16px; }
+.margin-note-actions { display: flex; justify-content: flex-end; gap: 4px; }
+.margin-note-actions button { padding: 4px; min-width: 28px; }

@@ -3,8 +3,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { pdfjs, type PDFDoc } from '../pdf/engine';
 import type { Annotation, InkColor, InkShape, Rect, Shape, TextShape } from '../core/types';
 import { contextOf, locateQuote, pointInRects } from '../core/anchor';
-import { rawOffsetAtPoint, rawText, readableSlice, rectsForOffsets } from '../pdf/text';
+import { geometricOffsetAtPoint, rawText, readableSlice, rectsForOffsets } from '../pdf/text';
 import type { Tool } from './toolbar';
+import { Icon } from './icons';
 import type { TransBlock } from '../core/translate';
 import { drawTranslation, type TransMarkSpan } from './translayer';
 import { attachEndOfContent } from './endofcontent';
@@ -88,7 +89,10 @@ interface Props {
   ink: boolean;
   onDeleteShape: (id: string) => void;
   selectedId: string | null;
-  onSelectHl: (id: string | null) => void;
+  onSelectHl: (id: string | null, pageEl?: HTMLElement, rects?: Rect[]) => void;
+  noteEditingId: string | null;
+  onEditNote: (id: string | null) => void;
+  onSaveNote: (id: string, note: string) => void;
   onAdjustHl: (id: string, patch: HlPatch) => void;
   onDeleteHl: (id: string) => void;
   /** 译文块（已翻译时非空）：直接绘制到页面位图上替换原文 */
@@ -115,6 +119,7 @@ export function PdfPage(props: Props) {
   const transMarks = props.transMarks;
   const [draftInk, setDraftInk] = useState<[number, number][] | null>(null);
   const inkRef = useRef<[number, number][] | null>(null);
+  const inkPointer = useRef<number | null>(null);
   const onRenderedRef = useRef(props.onRendered);
   onRenderedRef.current = props.onRendered;
 
@@ -259,16 +264,17 @@ export function PdfPage(props: Props) {
   const inking = tool === 'pen' || tool === 'marker';
   const onPenDown = (e: PointerEvent) => {
     // 触摸不落笔：手指用于平移与缩放，手掌误触也因此不会留下笔迹
-    if (!inking || e.pointerType === 'touch') return;
+    if (!inking || e.pointerType === 'touch' || inkPointer.current !== null || e.button !== 0) return;
     const pt = toRatio(e);
     if (!pt) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    inkPointer.current = e.pointerId;
     inkRef.current = [pt];
     setDraftInk([pt]);
     e.preventDefault();
   };
   const onPenMove = (e: PointerEvent) => {
-    if (!inkRef.current) return;
+    if (!inkRef.current || inkPointer.current !== e.pointerId) return;
     const pt = toRatio(e);
     if (!pt) return;
     const last = inkRef.current[inkRef.current.length - 1];
@@ -277,11 +283,13 @@ export function PdfPage(props: Props) {
     inkRef.current = [...inkRef.current, pt];
     setDraftInk(inkRef.current);
   };
-  const onPenUp = () => {
+  const onPenUp = (e: PointerEvent) => {
+    if (inkPointer.current !== e.pointerId) return;
+    inkPointer.current = null;
     const pts = inkRef.current;
     inkRef.current = null;
     setDraftInk(null);
-    if (pts && pts.length > 1) props.onAddInk(num, pts, tool === 'marker');
+    if (e.type !== 'pointercancel' && pts && pts.length > 1) props.onAddInk(num, pts, tool === 'marker');
   };
 
   const onSurfaceClick = (e: MouseEvent) => {
@@ -299,13 +307,13 @@ export function PdfPage(props: Props) {
 
   const onPageClick = (e: MouseEvent) => {
     if (tool !== 'select') return;
-    if ((e.target as HTMLElement).closest('.hl-ctl')) return;
+    if ((e.target as Element).closest('.hl-ctl, .touch-selection-layer, .page-margin-note') || props.touchSelection) return;
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed) return;
     const pt = toRatio(e);
     if (!pt) return;
     const hit = props.anns.find((a) => pointInRects(rectsShown(a), pt[0], pt[1]));
-    props.onSelectHl(hit ? hit.id : null);
+    props.onSelectHl(hit ? hit.id : null, wrapRef.current ?? undefined, hit ? rectsShown(hit) : undefined);
   };
 
   const onHandleDown = (side: 'start' | 'end', id: string) => (e: PointerEvent) => {
@@ -326,7 +334,7 @@ export function PdfPage(props: Props) {
     const layer = layerRef.current;
     const pageEl = wrapRef.current;
     if (!d || !layer || !pageEl) return;
-    const off = rawOffsetAtPoint(layer, e.clientX, e.clientY);
+    const off = geometricOffsetAtPoint(layer, e.clientX, e.clientY);
     if (off === null) return;
     if (d.side === 'start') d.start = Math.min(off, d.end - 1);
     else d.end = Math.max(off, d.start + 1);
@@ -483,16 +491,38 @@ export function PdfPage(props: Props) {
         class={`surface ${inking ? 'pen' : ''} ${tool === 'text' ? 'text' : ''}`}
         onPointerDown={(e: PointerEvent) => onPenDown(e)}
         onPointerMove={(e: PointerEvent) => onPenMove(e)}
-        onPointerUp={() => onPenUp()}
-        onPointerCancel={() => onPenUp()}
+        onPointerUp={onPenUp}
+        onPointerCancel={onPenUp}
+        onLostPointerCapture={onPenUp}
         onClick={(e: MouseEvent) => onSurfaceClick(e)}
       />
 
+      {rendered && (() => {
+        const wide = props.sideRoom >= 100;
+        const notes = props.anns.filter(a => (a.note.trim() || a.id === props.noteEditingId) && rectsShown(a).length)
+          .map(a => ({ a, r: rectsShown(a)[0] }))
+          .sort((a, b) => a.r.y - b.r.y);
+        const step = Math.min(wide ? 84 : 34, Math.max(1, (height - 8) / Math.max(1, notes.length)));
+        let prev = -step;
+        return notes.map(({a, r}, i) => {
+          const y = Math.max(prev + step, Math.min(r.y * height, height - step * (notes.length - i)));
+          prev = y;
+          const active = a.id === props.noteEditingId;
+          return <div key={a.id} class={`page-margin-note ${wide ? 'wide' : 'compact'} ${a.color}${active ? ' editing' : ''}`}
+            style={{ top: `${y}px`, '--note-height': `${Math.max(24, step - 6)}px` } as Record<string, string>}
+            onClick={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()}>
+            <svg class="margin-note-leader" width={width + 8} height={height} style={{ left: `${-width - 8}px`, top: `${-y}px` }} aria-hidden="true">
+              <path d={`M ${(r.x+r.w)*width} ${(r.y+r.h/2)*height} L ${width+3} ${(r.y+r.h/2)*height} L ${width+8} ${y+12}`} fill="none" stroke="currentColor" stroke-dasharray="3 4" />
+            </svg>
+            {!wide && !active ? <button class="margin-note-pin" title={a.note} aria-label={tr('批注')} onClick={() => props.onEditNote(a.id)}><Icon name="comment" size={15} /></button>
+              : active ? <MarginNoteEditor ann={a} onSave={note => props.onSaveNote(a.id, note)} onCancel={() => props.onEditNote(null)} />
+              : <button class="margin-note-text" title={a.note} onClick={() => props.onEditNote(a.id)}>{a.note}</button>}
+          </div>;
+        });
+      })()}
       {selAnn && tool === 'select' && selRects.length > 0 && (() => {
         const first = selRects[0];
         const last = selRects[selRects.length - 1];
-        const minY = Math.min(...selRects.map((r) => r.y));
-        const right = Math.max(...selRects.filter((r) => Math.abs(r.y - minY) < 0.001).map((r) => r.x + r.w));
         const id = selAnn.id;
         return (
           <div class={`hl-ctl${dragging ? ' dragging' : ''}`}>
@@ -512,21 +542,6 @@ export function PdfPage(props: Props) {
               onPointerUp={onHandleUp}
               onPointerCancel={onHandleUp}
             />
-            <button
-              type="button"
-              class="hl-del"
-              aria-label={tr('删除高亮')}
-              title={tr('删除高亮')}
-              style={{ left: `${right * 100}%`, top: `${minY * 100}%` }}
-              onClick={(e: MouseEvent) => {
-                e.stopPropagation();
-                props.onDeleteHl(id);
-              }}
-            >
-              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                <path d="M2 2l6 6M8 2l-6 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-              </svg>
-            </button>
           </div>
         );
       })()}
@@ -665,4 +680,15 @@ function TextBox(p: {
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
+}
+
+function MarginNoteEditor({ ann, onSave, onCancel }: { ann: Annotation; onSave: (note: string) => void; onCancel: () => void }) {
+  const [note, setNote] = useState(ann.note);
+  return <div class="margin-note-editor">
+    <textarea autoFocus rows={3} value={note} placeholder={tr('写下批注')} aria-label={tr('批注')} onInput={e => setNote((e.target as HTMLTextAreaElement).value)} />
+    <div class="margin-note-actions">
+      <button class="ghost small" aria-label={tr('关闭')} onClick={onCancel}><Icon name="close" /></button>
+      <button class="small" aria-label={tr('保存')} onClick={() => onSave(note)}><Icon name="check" /></button>
+    </div>
+  </div>;
 }

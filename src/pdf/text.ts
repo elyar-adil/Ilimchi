@@ -72,6 +72,52 @@ export function rawOffsetOf(layer: HTMLElement, node: Node, offset: number): num
   return acc;
 }
 
+/** Nearest geometric character boundary. Independent of the browser's native caret hit testing. */
+export function geometricOffsetAtPoint(layer: HTMLElement, x: number, y: number, strict = false): number | null {
+  let acc = 0;
+  let best: { node: Text; start: number; rect: DOMRect; score: number } | null = null;
+  for (const node of textNodes(layer)) {
+    const start = acc;
+    acc += node.length;
+    if (!node.length || !/\S/.test(node.data) || !node.parentElement) continue;
+    const rect = node.parentElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) continue;
+    const dx = Math.max(rect.left - x, 0, x - rect.right);
+    const dy = Math.max(rect.top - y, 0, y - rect.bottom);
+    if (strict && (dy > rect.height * 0.6 || dx > Math.max(12, rect.height))) continue;
+    // A nearby column/line is preferable to a far-away run on the same baseline.
+    const score = Math.hypot(dx, dy * 3) + Math.abs(y - (rect.top + rect.bottom) / 2) * 0.05;
+    if (!best || score < best.score) best = { node, start, rect, score };
+  }
+  if (!best) return null;
+  const { node, start, rect } = best;
+  const range = document.createRange();
+  const edge = (i: number) => {
+    range.setStart(node, i);
+    range.collapse(true);
+    const r = range.getBoundingClientRect();
+    return r.height ? r.left : NaN;
+  };
+  const first = edge(0), last = edge(node.length);
+  if (!Number.isFinite(first) || !Number.isFinite(last) || first === last) {
+    // Fitted spans usually expose collapsed ranges; retain a safe local fallback.
+    return start + Math.round(Math.max(0, Math.min(1, (x - rect.left) / rect.width)) * node.length);
+  }
+  const direction = last > first ? 1 : -1;
+  let lo = 0, hi = node.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    const at = edge(mid);
+    if (!Number.isFinite(at)) break;
+    if ((at - x) * direction < 0) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo > 0 && Math.abs(edge(lo - 1) - x) <= Math.abs(edge(lo) - x)) lo--;
+  // Do not split UTF-16 surrogate pairs.
+  if (lo > 0 && lo < node.length && /[\uDC00-\uDFFF]/.test(node.data[lo])) lo--;
+  return start + lo;
+}
+
 /** 视口坐标 → raw 字符偏移（用于拖动高亮端点）；不在文本层内时返回 null。 */
 export function rawOffsetAtPoint(layer: HTMLElement, x: number, y: number): number | null {
   const d = document as Document & {

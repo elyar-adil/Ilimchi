@@ -18,7 +18,7 @@ import type { PaperStore } from '../core/store';
 import type { Annotation, AnnotationDecoration, HighlightColor, InkColor, InkShape, PaperDoc, Rect, Shape, TextShape } from '../core/types';
 import { HIGHLIGHT_COLORS, MARKER_COLORS, PEN_COLORS } from '../core/types';
 import { openPdf, type PDFDoc } from '../pdf/engine';
-import { rawOffsetAtPoint, rawText, readableSlice, rectsForOffsets, selectionToPending, anchorsForRects, type PendingSelection } from '../pdf/text';
+import { geometricOffsetAtPoint, rawText, readableSlice, rectsForOffsets, selectionToPending, anchorsForRects, type PendingSelection } from '../pdf/text';
 import { useStoreRerender } from './nav';
 import { restoreSnapshot, snapshotOf, type Snapshot } from '../core/undo';
 import { sourceLabel } from './shared';
@@ -132,6 +132,10 @@ interface TouchPointerCandidate {
   edge?: 'start' | 'end';
   timer?: number;
   handleEl?: HTMLElement;
+  grabX?: number;
+  grabY?: number;
+  wordStart?: number;
+  wordEnd?: number;
 }
 
 /** Long-press selects a word without invoking the browser's native text selection UI. */
@@ -169,11 +173,14 @@ function selectionBarTop(top: number, bottom: number): number {
   // 选区已整块滚出视口时（top 很负），钳到可见范围，避免工具条飞到屏幕顶端被裁掉
   if (bottom < 56) return 56;
   if (top > window.innerHeight - 8) return Math.max(56, window.innerHeight - 56);
-  const above = top - 52;
+  const height = window.matchMedia('(any-pointer: coarse)').matches ? 56 : 44;
+  const viewportBottom = (window.visualViewport?.height ?? window.innerHeight) + (window.visualViewport?.offsetTop ?? 0);
+  const above = top - height - 16;
   if (above >= 56) return above;
-  const below = bottom + 12;
-  if (below + 48 <= window.innerHeight) return below;
-  return Math.max(56, Math.min(window.innerHeight - 56, above));
+  const below = bottom + 24;
+  if (below + height <= viewportBottom - 8) return below;
+  // A large selection has no free space next to it: dock at the reader edge.
+  return Math.max(56, viewportBottom - height - 12);
 }
 
 /** Convert the app-owned touch range to the same data shape used by desktop selection. */
@@ -237,6 +244,8 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
   const [focusId, setFocusId] = useState<string | null>(null);
   /** 当前点选、可调整端点的高亮 */
   const [hlSel, setHlSel] = useState<string | null>(null);
+  const [hlMenu, setHlMenu] = useState<{ pageEl: HTMLElement; rects: Rect[]; top: number; bottom: number; left: number } | null>(null);
+  const [pageNoteDraft, setPageNoteDraft] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingSelection | null>(null);
   const [markMode, setMarkMode] = useState<AnnotationDecoration>('highlight');
   const [touchSelection, setTouchSelection] = useState<TouchTextSelection | null>(null);
@@ -338,6 +347,9 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
   useEffect(() => {
     setDraft(null);
     setPending(null);
+    setHlSel(null);
+    setHlMenu(null);
+    setPageNoteDraft(null);
     writeTouchSelection(null);
   }, [tool]);
 
@@ -634,9 +646,9 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
     const el = scrollRef.current;
     if (!el) return;
     const candidates = new Map<number, TouchPointerCandidate>();
-    let lastPenAt = 0;
+    const activePens = new Set<number>();
     const PALM_PX = 60;
-    const PEN_GRACE_MS = 1500;
+    let inkPan: { id: number; x: number; y: number } | null = null;
     const LONG_PRESS_MS = 430;
     const MOVE_SLOP = 9;
     // Safari（iOS / iPadOS / macOS）提供 gesture 事件，捏合缩放用它最可靠
@@ -651,12 +663,15 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
     const rootOf = () => el.closest('.reader') as HTMLElement | null;
 
     const selectionOffsetAt = (c: TouchPointerCandidate, x: number, y: number): number | null => {
-      const direct = rawOffsetAtPoint(c.layer, x, y);
-      if (direct !== null) return direct;
+      return geometricOffsetAtPoint(c.layer, x + (c.grabX ?? 0), y + (c.grabY ?? 0), c.mode === 'pending');
+    };
+
+    const rememberGrab = (c: TouchPointerCandidate, rects: Rect[]) => {
+      const r = c.edge === 'start' ? rects[0] : rects[rects.length - 1];
+      if (!r) return;
       const box = c.pageEl.getBoundingClientRect();
-      const px = Math.max(box.left + 2, Math.min(box.right - 2, x));
-      const py = Math.max(box.top + 2, Math.min(box.bottom - 2, y));
-      return rawOffsetAtPoint(c.layer, px, py);
+      c.grabX = box.left + (r.x + (c.edge === 'end' ? r.w : 0)) * box.width - c.startX;
+      c.grabY = box.top + (r.y + r.h / 2) * box.height - c.startY;
     };
 
     const dropCandidate = (c: TouchPointerCandidate) => {
@@ -673,8 +688,12 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
     const extendSelection = (c: TouchPointerCandidate, x: number, y: number) => {
       const offset = selectionOffsetAt(c, x, y);
       if (offset === null) return;
-      if (c.mode === 'selecting') c.end = offset;
-      else if (c.edge === 'start') c.start = Math.min(offset, c.end - 1);
+      if (c.mode === 'selecting') {
+        const first = c.wordStart ?? c.start;
+        const last = c.wordEnd ?? c.end;
+        c.start = Math.min(first, offset);
+        c.end = Math.max(last, offset);
+      } else if (c.edge === 'start') c.start = Math.min(offset, c.end - 1);
       else c.end = Math.max(offset, c.start + 1);
       const next = makeTouchSelection(c.layer, c.pageEl, c.page, c.start, c.end);
       if (next) writeTouchSelection(next);
@@ -698,6 +717,8 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
       const word = wordRangeAt(rawText(c.layer), offset);
       c.start = word.start;
       c.end = word.end;
+      c.wordStart = word.start;
+      c.wordEnd = word.end;
       c.mode = 'selecting';
       setPending(null);
       const next = makeTouchSelection(c.layer, c.pageEl, c.page, c.start, c.end);
@@ -720,7 +741,9 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
         }
         return;
       }
-      lastPenAt = performance.now();
+      activePens.add(e.pointerId);
+      inkPan = null;
+      dropFinger();
 
       const handle = target?.closest('[data-touch-selection-handle]') as HTMLElement | null;
       const existing = touchSelectionRef.current;
@@ -740,7 +763,7 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
           edge,
           handleEl: handle,
         };
-        // Let caretPositionFromPoint see the text underneath the handle while the stylus drags.
+        rememberGrab(candidate, existing.rects);
         handle.style.pointerEvents = 'none';
         setPending(null);
         candidates.set(e.pointerId, candidate);
@@ -759,7 +782,7 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
           layer,
           pageEl,
           page: Number(pageEl.dataset.page),
-          mode: 'selecting',
+          mode: 'pending',
           start: 0,
           end: 0,
         };
@@ -771,6 +794,9 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
         const word = wordRangeAt(rawText(layer), offset);
         candidate.start = word.start;
         candidate.end = word.end;
+        candidate.wordStart = word.start;
+        candidate.wordEnd = word.end;
+        candidate.mode = 'selecting';
         const next = makeTouchSelection(layer, pageEl, candidate.page, candidate.start, candidate.end);
         if (!next) {
           if (root) root.dataset.touchSelect = 'false';
@@ -794,6 +820,7 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
       e.preventDefault();
     };
     const onUp = (e: PointerEvent) => {
+      activePens.delete(e.pointerId);
       const candidate = candidates.get(e.pointerId);
       if (!candidate) return;
       dropCandidate(candidate);
@@ -811,7 +838,15 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
 
     const onTouchStart = (e: TouchEvent) => {
       const root = rootOf();
+      // Large contacts and touches while the pen is down must not scroll or pinch.
+      if (activePens.size || Array.from(e.touches).some(t => t.radiusX * 2 > PALM_PX || t.radiusY * 2 > PALM_PX)) {
+        inkPan = null;
+        dropFinger();
+        if (e.cancelable) e.preventDefault();
+        return;
+      }
       if (e.touches.length >= 2) {
+        inkPan = null;
         // 第二根手指落下：放弃长按选词，改为捏合缩放
         dropFinger();
         writeTouchSelection(null);
@@ -823,13 +858,17 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
         return;
       }
       if (e.touches.length !== 1 || finger) return;
-      // 笔刚用过：忽略手掌
-      if (performance.now() - lastPenAt < PEN_GRACE_MS) return;
       const t = e.touches[0];
-      // 大面积接触（手掌）：忽略
-      if (t.radiusX * 2 > PALM_PX || t.radiusY * 2 > PALM_PX) return;
-      if (toolRef.current !== 'select') return;
       const target = e.target instanceof Element ? e.target : null;
+      // The ink surface uses touch-action:none for reliable pen strokes; pan it ourselves with a finger.
+      if (toolRef.current === 'pen' || toolRef.current === 'marker') {
+        if (target?.closest('.surface.pen')) inkPan = { id: t.identifier, x: t.clientX, y: t.clientY };
+        return;
+      }
+      if (toolRef.current !== 'select' || screenshotModeRef.current) return;
+      if (target?.closest('.hl-ctl, .page-margin-note, button, input, textarea') && !target.closest('[data-touch-selection-handle]')) return;
+      if (root) root.dataset.touchSelect = 'true';
+      window.getSelection()?.removeAllRanges();
 
       const existing = touchSelectionRef.current;
       const handle = target?.closest('[data-touch-selection-handle]') as HTMLElement | null;
@@ -849,6 +888,7 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
           edge: handle.dataset.touchSelectionHandle === 'start' ? 'start' : 'end',
           handleEl: handle,
         };
+        rememberGrab(finger, existing.rects);
         fingerId = t.identifier;
         setPending(null);
         e.preventDefault();
@@ -887,6 +927,22 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
     };
 
     const onTouchMove = (e: TouchEvent) => {
+      if (activePens.size || Array.from(e.touches).some(t => t.radiusX * 2 > PALM_PX || t.radiusY * 2 > PALM_PX)) {
+        inkPan = null;
+        if (e.cancelable) e.preventDefault();
+        return;
+      }
+      if (inkPan && e.touches.length === 1) {
+        const t = e.touches[0];
+        if (t.identifier === inkPan.id) {
+          if (e.cancelable) e.preventDefault();
+          el.scrollLeft += inkPan.x - t.clientX;
+          el.scrollTop += inkPan.y - t.clientY;
+          inkPan.x = t.clientX;
+          inkPan.y = t.clientY;
+          return;
+        }
+      }
       if (e.touches.length >= 2) {
         dropFinger();
         if (pinch) {
@@ -915,6 +971,12 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
     };
 
     const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length === 0) inkPan = null;
+      if (e.type === 'touchcancel') {
+        dropFinger();
+        setPending(null);
+        writeTouchSelection(null);
+      }
       if (e.touches.length < 2 && pinch) {
         pinch = null;
         if (!safariGestures) commitZoom();
@@ -958,7 +1020,7 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
 
     const onContextMenu = (e: Event) => {
       const root = rootOf();
-      if (root?.dataset.touchSelect === 'true') e.preventDefault();
+      if (root?.dataset.touchSelect === 'true' && (e.target as Element)?.closest('.pdf-page') && !(e.target as Element)?.closest('textarea, input')) e.preventDefault();
     };
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey) return;
@@ -972,8 +1034,8 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
     el.addEventListener('pointermove', onMove);
     el.addEventListener('pointerup', onUp);
     el.addEventListener('pointercancel', onUp);
-    // touchstart 保持被动：手指按下时不能阻止默认行为，否则整片区域无法原生滚动
-    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    // Ordinary single-finger reading never cancels touchstart; only palm/active-pen and handles do.
+    el.addEventListener('touchstart', onTouchStart, { passive: false });
     el.addEventListener('touchmove', onTouchMove, { passive: false });
     el.addEventListener('touchend', onTouchEnd);
     el.addEventListener('touchcancel', onTouchEnd);
@@ -1120,9 +1182,21 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reflow]);
 
+  useEffect(() => {
+    if (!hlMenu) return;
+    const el = scrollRef.current;
+    const dismiss = () => { setHlMenu(null); setHlSel(null); };
+    el?.addEventListener('scroll', dismiss, { passive: true });
+    window.addEventListener('resize', dismiss);
+    return () => {
+      el?.removeEventListener('scroll', dismiss);
+      window.removeEventListener('resize', dismiss);
+    };
+  }, [hlMenu]);
+
   // ---------- 选择 → 高亮 / 批注 ----------
   const onMouseUp = () => {
-    if (screenshotModeRef.current || tool !== 'select') return;
+    if (screenshotModeRef.current || tool !== 'select' || touchSelectionRef.current || scrollRef.current?.closest('.reader')?.getAttribute('data-touch-select') === 'true') return;
     setTimeout(() => {
       const p = selectionToPending(window.getSelection()!);
       const el = scrollRef.current;
@@ -1331,8 +1405,12 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
     setFocusId(ann.id);
     // 只有“批注”需要编辑内容，才打开右侧栏；普通高亮不打扰阅读
     if (withNote) {
-      setNoteDraft(ann.id);
-      setShowSide(true);
+      if (reflow) {
+        setNoteDraft(ann.id);
+        setShowSide(true);
+      } else {
+        setPageNoteDraft(ann.id);
+      }
     }
   };
 
@@ -1345,6 +1423,8 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
     const ok = await askConfirm({ title: tr('删除这条高亮？'), message: tr('高亮及其批注会从所有设备中移除。'), danger: true });
     if (!ok) return;
     setHlSel(null);
+    setHlMenu(null);
+    setPageNoteDraft(null);
     void edit((d) => removeAnnotation(d, id));
   };
 
@@ -1754,7 +1834,6 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
           ref={scrollRef}
           onScroll={onScroll}
           onMouseUp={onMouseUp}
-          onTouchEnd={onMouseUp}
           onPointerDown={onScreenshotPointerDown}
           onPointerMove={onScreenshotPointerMove}
           onPointerUp={onScreenshotPointerUp}
@@ -1821,7 +1900,19 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
                   onUpdateTextGeom={updateTextGeom}
                   onDeleteShape={deleteShape}
                   selectedId={hlSel}
-                  onSelectHl={setHlSel}
+                  onSelectHl={(id, pageEl, rects) => {
+                    setHlSel(id);
+                    setPending(null);
+                    writeTouchSelection(null);
+                    const a = pageEl && rects ? anchorsForRects(pageEl, rects) : null;
+                    setHlMenu(a && pageEl && rects ? { ...a, pageEl, rects } : null);
+                  }}
+                  noteEditingId={pageNoteDraft}
+                  onEditNote={setPageNoteDraft}
+                  onSaveNote={(id, note) => {
+                    setPageNoteDraft(null);
+                    void edit(d => updateAnnotation(d, id, { note }));
+                  }}
                   onAdjustHl={adjustHl}
                   onDeleteHl={deleteHl}
                 />
@@ -1934,6 +2025,31 @@ export function Reader({ store, paperId, tabs, onSwitchTab, onCloseTab, onNewTab
           <button class="ghost small on-dark" onClick={() => createHighlight(prefs.color, true)} title={tr('批注')} aria-label={tr('批注')}><Icon name="comment" size={18} /></button>
         </div>
       )}
+      {hlMenu && hlSel && !pending && !reflow && tool === 'select' && (() => {
+        const a = anns.find(x => x.id === hlSel);
+        if (!a) return null;
+        return (
+          <div class="selection-bar pdf-mark-menu" style={{
+            top: `${selectionBarTop(hlMenu.top, hlMenu.bottom)}px`,
+            left: `${Math.max(Math.min(220, window.innerWidth / 2), Math.min(window.innerWidth - Math.min(220, window.innerWidth / 2), hlMenu.left))}px`,
+          }} onMouseDown={e => e.preventDefault()}>
+            <div class="selection-modes" role="group" aria-label={tr('标记模式')}>
+              {(['highlight', 'underline'] as const).map(decoration => (
+                <button class={`selection-mode ${(a.decoration ?? 'highlight') === decoration ? 'on' : ''}`}
+                  aria-label={tr(decoration === 'highlight' ? '高亮' : '下划线')}
+                  aria-pressed={(a.decoration ?? 'highlight') === decoration}
+                  onClick={() => void edit(d => updateAnnotation(d, a.id, { decoration }))}>
+                  <Icon name={decoration === 'highlight' ? 'marker' : 'underline'} size={18} />
+                </button>
+              ))}
+            </div>
+            {HIGHLIGHT_COLORS.map(color => <button class={`swatch ${color}${a.color === color ? ' on' : ''}`} aria-label={colorName(color)} title={colorName(color)} onClick={() => void edit(d => updateAnnotation(d, a.id, { color }))} />)}
+            <button class="ghost small on-dark" aria-label={tr('批注')} title={tr('批注')} onClick={() => { setPageNoteDraft(a.id); setHlMenu(null); setHlSel(null); }}><Icon name="comment" size={18} /></button>
+            <button class="ghost small on-dark" aria-label={tr('删除')} title={tr('删除')} onClick={() => void deleteHl(a.id)}><Icon name="trash" size={18} /></button>
+            <button class="ghost small on-dark" aria-label={tr('关闭')} onClick={() => { setHlSel(null); setHlMenu(null); }}><Icon name="close" size={18} /></button>
+          </div>
+        );
+      })()}
       {rfHl && reflow && (() => {
         const a = anns.find((x) => x.id === rfHl.id);
         if (!a) return null;
