@@ -1784,7 +1784,13 @@ button.link:hover:not(:disabled) { text-decoration: underline; filter: none; }
 }
 .topbar { background: var(--tab-tray); box-shadow: inset 0 -1px var(--tab-edge); }
 /* Both headers share one vertical content axis. Only the paper silhouette rises. */
-.tabstrip { align-items: center; gap: 4px; padding: 0 3px; }
+.tabstrip {
+  align-items: center; gap: 4px; padding: 0 3px;
+  scroll-padding-inline: 24px;
+  --tab-edge-mask: linear-gradient(to right, transparent 0, #000 var(--tab-fade-left, 0px), #000 calc(100% - var(--tab-fade-right, 0px)), transparent 100%);
+  -webkit-mask-image: var(--tab-edge-mask);
+  mask-image: var(--tab-edge-mask);
+}
 .tab {
   position: relative; isolation: isolate;
   height: 100%; margin-bottom: 0; flex-shrink: 0;

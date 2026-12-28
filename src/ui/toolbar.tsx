@@ -76,6 +76,33 @@ export function TabStrip(p: StripProps) {
   const reorderRef = useRef(p.onReorderTabs);
   reorderRef.current = p.onReorderTabs;
 
+  // Feather only the edges that actually hide more tabs. The fade width
+  // follows the remaining scroll distance, so the first/last tab is crisp
+  // when fully visible. Use an alpha mask rather than a tinted overlay,
+  // which keeps the paper silhouette consistent in both themes.
+  useEffect(() => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    const update = () => {
+      const remaining = Math.max(0, strip.scrollWidth - strip.clientWidth);
+      const left = Math.max(0, Math.min(remaining, strip.scrollLeft));
+      const maxFade = Math.min(24, strip.clientWidth / 4);
+      strip.style.setProperty('--tab-fade-left', `${Math.min(maxFade, left)}px`);
+      strip.style.setProperty('--tab-fade-right', `${Math.min(maxFade, remaining - left)}px`);
+    };
+    update();
+    strip.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
+    observer?.observe(strip);
+    for (const child of Array.from(strip.children)) observer?.observe(child);
+    return () => {
+      strip.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+      observer?.disconnect();
+    };
+  }, [p.tabs.length, !!p.onNewTab]);
+
   const beginDrag = (e: PointerEvent, id: string) => {
     suppressClick.current = false;
     // 触屏保留横向滚动，只有鼠标与笔可以拖动排序
