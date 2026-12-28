@@ -6,6 +6,7 @@ import { contextOf, locateQuote, pointInRects } from '../core/anchor';
 import { geometricOffsetAtPoint, rawText, readableSlice, rectsForOffsets } from '../pdf/text';
 import type { Tool } from './toolbar';
 import { Icon } from './icons';
+import { marginAnchor, layoutMargin } from '../core/margin-layout';
 import type { TransBlock } from '../core/translate';
 import { drawTranslation, type TransMarkSpan } from './translayer';
 import { attachEndOfContent } from './endofcontent';
@@ -499,25 +500,38 @@ export function PdfPage(props: Props) {
 
       {rendered && (() => {
         const wide = props.sideRoom >= 100;
-        const notes = props.anns.filter(a => (a.note.trim() || a.id === props.noteEditingId) && rectsShown(a).length)
-          .map(a => ({ a, r: rectsShown(a)[0] }))
-          .sort((a, b) => a.r.y - b.r.y);
-        const step = Math.min(wide ? 84 : 34, Math.max(1, (height - 8) / Math.max(1, notes.length)));
-        let prev = -step;
-        return notes.map(({a, r}, i) => {
-          const y = Math.max(prev + step, Math.min(r.y * height, height - step * (notes.length - i)));
-          prev = y;
-          const active = a.id === props.noteEditingId;
-          return <div key={a.id} class={`page-margin-note ${wide ? 'wide' : 'compact'} ${a.color}${active ? ' editing' : ''}`}
-            style={{ top: `${y}px`, '--note-height': `${Math.max(24, step - 6)}px` } as Record<string, string>}
-            onClick={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()}>
-            <svg class="margin-note-leader" width={width + 8} height={height} style={{ left: `${-width - 8}px`, top: `${-y}px` }} aria-hidden="true">
-              <path d={`M ${(r.x+r.w)*width} ${(r.y+r.h/2)*height} L ${width+3} ${(r.y+r.h/2)*height} L ${width+8} ${y+12}`} fill="none" stroke="currentColor" stroke-dasharray="3 4" />
-            </svg>
-            {!wide && !active ? <button class="margin-note-pin" title={a.note} aria-label={tr('批注')} onClick={() => props.onEditNote(a.id)}><Icon name="comment" size={15} /></button>
-              : active ? <MarginNoteEditor ann={a} onSave={note => props.onSaveNote(a.id, note)} onCancel={() => props.onEditNote(null)} />
-              : <button class="margin-note-text" title={a.note} onClick={() => props.onEditNote(a.id)}>{a.note}</button>}
-          </div>;
+        const notes = props.anns.flatMap(a => {
+          if (!a.note.trim() && a.id !== props.noteEditingId) return [];
+          const anchor = marginAnchor(rectsShown(a));
+          if (!anchor) return [];
+          const lines = a.note.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(Array.from(line).reduce((n,ch) => n + (/[^\u0000-\u00ff]/.test(ch) ? 1 : 0.56),0)/11)),0);
+          return [{a, anchor, height: wide ? Math.min(110, Math.max(42, lines * 17 + 20)) : 28}];
+        });
+        return (['left','right'] as const).flatMap(side => {
+          const group = notes.filter(n => n.anchor.side === side);
+          const positions = layoutMargin(group.map(n => ({id: n.a.id, anchor: n.anchor.y * height, height: n.height})), height, wide ? 9 : 4);
+          const offset = wide ? 20 : 3;
+          return positions.map(pos => {
+            const {a, anchor} = group.find(n => n.a.id === pos.id)!;
+            const active = a.id === props.noteEditingId;
+            const pin = !wide || pos.size < 32;
+            const ax = anchor.x * width;
+            const ay = anchor.y * height;
+            const edge = side === 'left' ? 0 : width;
+            const dest = side === 'left' ? -offset : width+offset;
+            const cy = pos.top + pos.size / 2;
+            return <div key={a.id} class={`page-margin-note ${side} ${wide ? 'wide' : 'compact'} ${pin ? 'pin-note' : ''} ${a.color}${active ? ' editing' : ''}`}
+              style={{ top: `${pos.top}px`, '--note-height': `${pos.size}px`, '--note-offset': `${offset}px` } as Record<string, string>}
+              onClick={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()}>
+              <svg class="margin-note-leader" width={width + offset*2} height={height}
+                style={{ left: side === 'left' ? '100%' : `${-width-offset}px`, top: `${-pos.top}px` }} aria-hidden="true">
+                <path d={`M ${ax+offset} ${ay} L ${edge+offset} ${ay} L ${dest+offset} ${cy}`} fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="2 3" stroke-linecap="round" />
+              </svg>
+              {active ? <MarginNoteEditor ann={a} onSave={note => props.onSaveNote(a.id, note)} onCancel={() => props.onEditNote(null)} />
+                : pin ? <button class="margin-note-pin" title={a.note} aria-label={tr('批注')} onClick={() => props.onEditNote(a.id)}><Icon name="comment" size={14} /></button>
+                : <button class="margin-note-text" title={a.note} onClick={() => props.onEditNote(a.id)}>{a.note}</button>}
+            </div>;
+          });
         });
       })()}
       {selAnn && tool === 'select' && selRects.length > 0 && (() => {
