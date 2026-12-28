@@ -1749,12 +1749,14 @@ button.link:hover:not(:disabled) { text-decoration: underline; filter: none; }
 
 /* Paper notes and index tabs: material, not colored chrome. */
 :root {
-  --tab-tray: #eae8e3;
-  --tab-idle: #e3e0d8;
-  --tab-paper: #fbfaf7;
-  --tab-edge: #d0ccc2;
-  --tab-ink: #625d54;
-  --tab-active-ink: #302d27;
+  /* Paper tabs use the same palette as the application icon theme.
+     Shape, contrast and shadow supply depth, not a second color scheme. */
+  --tab-tray: var(--index);
+  --tab-idle: var(--desk);
+  --tab-paper: var(--paper);
+  --tab-edge: var(--rule-2);
+  --tab-ink: var(--ink-2);
+  --tab-active-ink: var(--ink);
   --note-ink: #514a39;
   --note-line: #847e70;
   --note-shadow: 0 1px 1px rgba(60,48,25,.10), 0 3px 7px rgba(60,48,25,.13);
@@ -1765,8 +1767,6 @@ button.link:hover:not(:disabled) { text-decoration: underline; filter: none; }
   --note-purple: #e6dcef;
 }
 :root[data-theme="dark"] {
-  --tab-tray: #212321; --tab-idle: #30312e; --tab-paper: #3b3c37;
-  --tab-edge: #474940; --tab-ink: #b0ada2; --tab-active-ink: #f0ede3;
   --note-ink: #eee5d3; --note-line: #aaa393;
   --note-shadow: 0 1px 2px #0005, 0 4px 10px #0004;
   --note-yellow: #51462e; --note-green: #354435; --note-blue: #35454a;
@@ -1774,15 +1774,13 @@ button.link:hover:not(:disabled) { text-decoration: underline; filter: none; }
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --tab-tray: #212321; --tab-idle: #30312e; --tab-paper: #3b3c37;
-    --tab-edge: #474940; --tab-ink: #b0ada2; --tab-active-ink: #f0ede3;
     --note-ink: #eee5d3; --note-line: #aaa393;
     --note-shadow: 0 1px 2px #0005, 0 4px 10px #0004;
     --note-yellow: #51462e; --note-green: #354435; --note-blue: #35454a;
     --note-pink: #503b3c; --note-purple: #473d50;
   }
 }
-.topbar { background: var(--tab-tray); box-shadow: inset 0 -1px var(--tab-edge); }
+.topbar, .main-head { background: var(--tab-tray); box-shadow: inset 0 -1px var(--tab-edge); }
 /* Both headers share one vertical content axis. Only the paper silhouette rises. */
 .tabstrip {
   align-items: center; gap: 4px; padding: 0 3px;
